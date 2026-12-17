@@ -80,6 +80,19 @@ def test_consumer_errors_are_invisible_to_sequence_numbers():
     assert twin.noticed == {"hash": 1, "best price": 1}
 
 
+def test_blank_hash_of_an_emptied_book_hides_a_leftover_level_from_the_hash():
+    def emptied(venue):
+        levels = [("BUY", p, 0) for p in (39, 40)] + [("SELL", p, 0) for p in (45, 46)]
+        message = venue.change(forced=levels)
+        for item in message["price_changes"]:
+            item["hash"] = ""
+        return message
+
+    twin = play("ignored removal", [OTHER, edit("SELL", 60, 0), emptied], plan=2)
+    assert twin.noticed == {"best price": 1}
+    assert twin.blank_hash
+
+
 def test_snapshot_replaces_the_wrong_book():
     twin = play("wrong size", [DEEP, lambda venue: venue.book(YES, numbered=True)])
     assert twin.ended == "replaced by a snapshot"

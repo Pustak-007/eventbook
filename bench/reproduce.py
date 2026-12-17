@@ -12,9 +12,12 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import subprocess
+import sys
 import tempfile
 from pathlib import Path
 from typing import Any
+from xml.etree import ElementTree
 
 import detection
 import speed
@@ -49,6 +52,24 @@ def identity(raw: Path) -> dict[str, Any]:
     }
 
 
+def tests() -> dict[str, Any]:
+    """Runs the test suite. Outcome per test function: parametrised cases count as one."""
+    with tempfile.TemporaryDirectory() as folder:
+        xml = Path(folder) / "junit.xml"
+        subprocess.run(
+            [sys.executable, "-m", "pytest", "-q", f"--junitxml={xml}"],
+            cwd=Path(__file__).parents[1],
+        )
+        cases = list(ElementTree.parse(xml).iter("testcase"))
+    outcome: dict[str, str] = {}
+    for case in cases:
+        name = case.attrib["classname"].split(".")[-1] + "::" + case.attrib["name"].split("[")[0]
+        kinds = {child.tag for child in case} & {"failure", "error", "skipped"}
+        if kinds or name not in outcome:
+            outcome[name] = kinds.pop() if kinds else "passed"
+    return {"cases": len(cases), "outcome": outcome}
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("raw", type=Path)
@@ -62,10 +83,13 @@ def main() -> None:
         (arguments.results / name).write_text(json.dumps(value, indent=1) + "\n")
         print("wrote", arguments.results / name, flush=True)
 
+    write("tests.json", tests())
     with tempfile.TemporaryDirectory() as folder:
         everything = freeze(arguments.raw, Path(folder) / "all", arguments.segments)
         first = freeze(arguments.raw, Path(folder) / "first", SPEED_SEGMENTS)
         quality = check_directory(everything)
+        quiet = [case["seconds"] for case in quality["examples"].get("feed_quiet", [])]
+        quality["longest_quiet_s"] = max(quiet, default=0.0)
         # Single cases hold the venue's own values. Their number is enough here.
         quality["examples"] = {name: len(cases) for name, cases in quality["examples"].items()}
         write("quality.json", {"input": identity(everything), **quality})

@@ -62,6 +62,7 @@ class Twin:
     seq: int | None
     messages: int = 0
     noticed: dict[str, int] = field(default_factory=dict)  # check -> number of messages it took
+    blank_hash: bool = False  # the venue sent none with the first message after the fault
     ended: str = ""
     wrong_s: float = 0.0
 
@@ -210,6 +211,7 @@ class Experiment(Follower):
         if (twin.book.bids, twin.book.asks) == (asset.book.bids, asset.book.asks):
             self._end(twin, "harmless" if twin.messages == 1 else "overwritten")
             return False
+        twin.blank_hash |= twin.messages == 1 and last.venue_hash is None
         if "hash" not in twin.noticed and last.venue_hash is not None:
             found = twin.book.find_last_trade(
                 last.venue_hash, last.market, last.asset, last.venue_ms,
@@ -263,6 +265,7 @@ def summary(twins: list[Twin]) -> dict[str, Any]:
                 "share": interval(top, bottom, draws),
                 "markets_equal": interval(top / bottom, np.ones(len(groups)), draws),
             }
+    no_hash = [t for t in wrong if "hash" not in t.noticed]
     unseen = sorted(t.wrong_s for t in wrong if "best price" not in t.noticed)
     steps = sorted({round(10 ** (k / 10)) for k in range(41)})
     return {
@@ -271,6 +274,11 @@ def summary(twins: list[Twin]) -> dict[str, Any]:
         "wrong_books": len(wrong),
         "markets": len(groups),
         "noticed": noticed,
+        "missed_by_hash": {
+            "n": len(no_hash),
+            "blank_hash": sum(t.blank_hash for t in no_hash),
+            "noticed_by_best_price": sum("best price" in t.noticed for t in no_hash),
+        },
         "unnoticed_by_best_price_wrong_seconds": {
             "n": len(unseen),
             **{f"p{q}": float(np.quantile(unseen, q / 100)) for q in (50, 90) if unseen},
