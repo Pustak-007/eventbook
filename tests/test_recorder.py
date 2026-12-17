@@ -345,12 +345,26 @@ def test_torn_manifest_line_does_not_swallow_the_next_one(tmp_path):
 @pytest.mark.parametrize("closed, then", [(True, [["a", "b"], ["d"]]), (False, [["a", "b"]])])
 def test_only_closed_markets_free_their_place_under_the_cap(tmp_path, closed, then):
     """Token a leaves the listing. That alone can just mean that its event trades less now."""
-    days = [json.dumps([{"markets": [market(*t)]}]).encode() for t in (["a", "b", "c"], ["b", "d"])]
+    days = [
+        json.dumps([{"markets": [market(token)]} for token in tokens]).encode()
+        for tokens in (["a", "b", "c"], ["b", "d"])
+    ]
     answer = json.dumps([market("a", closed=True)] if closed else []).encode()
     answers = {"/events": [(200, d) for d in days], "/markets": [(200, answer)]}
     venue = Venue(sends(), http_answers=answers)
     capture(venue, tmp_path, polymarket_max_tokens=2, universe_refresh_s=0.3)
     assert [s["assets_ids"] for s in venue.subscriptions] == then
+
+
+def test_an_event_is_taken_whole_or_not_at_all(tmp_path):
+    events = [
+        {"markets": [market("a1", "a2")]},
+        {"markets": [market("b1", "b2"), market("b3", "b4")]},  # does not fit any more
+        {"markets": [market("c1", "c2")]},
+    ]
+    venue = Venue(sends(), http_answers={"/events": [(200, json.dumps(events).encode())]})
+    capture(venue, tmp_path, polymarket_max_tokens=5)
+    assert [s["assets_ids"] for s in venue.subscriptions] == [["a1", "a2", "c1", "c2"]]
 
 
 def test_odd_metadata_is_noted_and_does_not_stop_the_capture(tmp_path):

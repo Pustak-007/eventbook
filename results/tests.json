@@ -1,5 +1,5 @@
 {
- "cases": 159,
+ "cases": 160,
  "outcome": {
   "test_dataset::test_an_outcome_is_invisible_until_it_was_received": "passed",
   "test_dataset::test_every_view_stops_at_t": "passed",
@@ -97,6 +97,7 @@
   "test_recorder::test_half_written_record_does_not_hide_later_ones": "passed",
   "test_recorder::test_torn_manifest_line_does_not_swallow_the_next_one": "passed",
   "test_recorder::test_only_closed_markets_free_their_place_under_the_cap": "passed",
+  "test_recorder::test_an_event_is_taken_whole_or_not_at_all": "passed",
   "test_recorder::test_odd_metadata_is_noted_and_does_not_stop_the_capture": "passed",
   "test_refbook::test_book_is_the_last_nonzero_size_at_each_price": "passed",
   "test_refbook::test_set_level_says_whether_the_level_was_there": "passed",

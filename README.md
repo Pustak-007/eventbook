@@ -18,7 +18,7 @@ can that book be trusted, and what evidence would prove it?
 
 For errors made by the consumer it is the other way round: the hash notices nearly all of them at once, the best prices 14.0% of the levels that should have been removed, and never a wrong size. So use the sequence numbers *and* the hash.
 
-With a C++ book the whole check runs 4.9 times faster than with the plain Python reference it is tested against, at about 49,100 level changes per second on an Apple M3, and writes an identical report. 159 tests; 22 of 22 errors planted in the code are caught.
+With a C++ book the whole check runs 4.9 times faster than with the plain Python reference it is tested against, at about 49,100 level changes per second on an Apple M3, and writes an identical report. 160 tests; 22 of 22 errors planted in the code are caught.
 <!-- end of results -->
 
 ![Share of wrong books that each check notices, by fault](paper/figures/detection.png)

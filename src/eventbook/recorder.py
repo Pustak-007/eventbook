@@ -254,24 +254,32 @@ class Recorder:
 
     async def _universe_loop(self, client: httpx.AsyncClient) -> None:
         while True:
-            listed = await self._polymarket_tokens(client)
-            fresh = [t for t in listed if t not in self.stats.tokens]
+            events = await self._polymarket_events(client)
+            listed = {token for event in events for token in event}
             # Tokens of closed markets do not count, or daily markets would use up the cap within
             # days. Being gone from the listing proves nothing, because it has only the busiest
             # events, so the venue is asked. Its answer, with the outcome, is in the raw log too.
-            gone = sorted(self.stats.tokens - self._closed - set(listed))
+            gone = sorted(self.stats.tokens - self._closed - listed)
             self._closed |= await self._closed_among(client, gone)
-            still_open = len(self.stats.tokens - self._closed)
-            fresh = fresh[: max(0, self.config.polymarket_max_tokens - still_open)]
-            self.stats.tokens.update(fresh)
+            room = self.config.polymarket_max_tokens - len(self.stats.tokens - self._closed)
+            fresh: list[str] = []
+            for event in events:
+                # All of an event or none of it: its markets only make sense together, for example
+                # when their prices have to add up to one.
+                new = [token for token in event if token not in self.stats.tokens]
+                if len(new) <= room:
+                    fresh += new
+                    room -= len(new)
+                    self.stats.tokens.update(new)
             size = self.config.tokens_per_connection
             for start in range(0, len(fresh), size):
                 self._spawn(self._stream(self._next_connection, fresh[start : start + size]))
                 self._next_connection += 1
             await asyncio.sleep(self.config.universe_refresh_s)
 
-    async def _polymarket_tokens(self, client: httpx.AsyncClient) -> list[str]:
-        tokens: list[str] = []
+    async def _polymarket_events(self, client: httpx.AsyncClient) -> list[list[str]]:
+        """The tokens that can be traded now, by event, in order of priority."""
+        found: list[list[str]] = []
         for tag in self.config.polymarket_tags:
             url = f"{self.config.gamma_url}/events"
             events = await self._get(
@@ -287,6 +295,7 @@ class Recorder:
                 },
             )
             for event in events if isinstance(events, list) else []:
+                tokens: list[str] = []
                 markets = event.get("markets") if isinstance(event, dict) else None
                 for market in markets or []:
                     # Inactive markets are unnamed placeholders ("Will bf be head of state ...").
@@ -295,7 +304,8 @@ class Recorder:
                         tradable = market.get("active") and market.get("enableOrderBook")
                         if tradable and not market.get("closed"):
                             tokens.extend(_tokens(market))
-        return list(dict.fromkeys(tokens))
+                found.append(list(dict.fromkeys(tokens)))
+        return found
 
     async def _closed_among(self, client: httpx.AsyncClient, tokens: list[str]) -> set[str]:
         """Those tokens whose market the venue lists as closed."""
