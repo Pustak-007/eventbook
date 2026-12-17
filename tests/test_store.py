@@ -4,6 +4,7 @@ import errno
 import json
 import os
 import random
+import shutil
 import signal
 import subprocess
 import sys
@@ -188,6 +189,28 @@ def test_kill_dash_nine_at_every_step(raw, tmp_path, monkeypatch, rebuild):
                 assert store.verify(raw, target) == []
     old = ("old",) if rebuild else ()
     assert stages == {old * 2, ("new", *old), ("new", "new")}, "some stage was never hit"
+
+
+def test_kill_during_a_repair_harms_no_intact_file(raw, tmp_path, monkeypatch):
+    """Here the new files have the names of the old ones, so only the rename protects them."""
+    monkeypatch.setattr(store, "code_version", lambda: "new")
+    clean = tmp_path / "clean"
+    store.build(raw, clean)
+    damaged = sorted(clean.glob("changes/**/*.parquet"))[0].relative_to(clean)
+
+    def killed_at(n):
+        target = tmp_path / f"killed-{n}"
+        shutil.copytree(clean, target)
+        (target / damaged).write_bytes(b"not parquet")
+        arguments = [str(raw), str(target), str(n), "new"]
+        code = subprocess.run([sys.executable, "-c", CHILD, *arguments]).returncode
+        harmed = {name for name, content in tree(clean).items() if tree(target)[name] != content}
+        return code, harmed
+
+    with ThreadPoolExecutor(os.cpu_count()) as pool:
+        results = list(pool.map(killed_at, range(1, 41)))
+    assert {code for code, _ in results} == {0, -signal.SIGKILL}, "no kill, or never finished"
+    assert all(harmed <= {str(damaged)} for _, harmed in results)
 
 
 def test_any_flipped_bit_is_noticed_and_repaired(raw, tmp_path):
