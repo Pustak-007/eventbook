@@ -16,7 +16,7 @@ import secrets
 import shutil
 import signal
 import time
-from collections.abc import Coroutine
+from collections.abc import Coroutine, Iterator
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -33,6 +33,7 @@ log = logging.getLogger("eventbook.recorder")
 GAMMA = "https://gamma-api.polymarket.com"
 CLOB_WS = "wss://ws-subscriptions-clob.polymarket.com/ws/market"
 KALSHI = "https://api.elections.kalshi.com/trade-api/v2"
+TOKENS_PER_QUERY = 40  # a token id has about 77 digits, and a URL should stay below 4 kB
 
 
 @dataclass(frozen=True)
@@ -101,6 +102,13 @@ def backoff(attempt: int, *, base: float = 0.5, cap: float = 60.0) -> float:
     return random.uniform(0.0, min(cap, base * 2**attempt))
 
 
+def _tokens(market: dict[str, Any]) -> list[str]:
+    tokens = json.loads(market["clobTokenIds"])
+    if not isinstance(tokens, list) or not all(isinstance(token, str) for token in tokens):
+        raise ValueError(f"token ids are {tokens!r}")
+    return tokens
+
+
 class Recorder:
     def __init__(self, config: Config) -> None:
         self.config = config
@@ -109,6 +117,7 @@ class Recorder:
         self._sealer = ThreadPoolExecutor(max_workers=1, thread_name_prefix="sealer")
         self._tasks: set[asyncio.Task] = set()
         self._next_connection = 0
+        self._closed: set[str] = set()  # subscribed tokens whose market is known to have closed
         self._failure: BaseException | None = None
 
     # -- life cycle ---------------------------------------------------------------------------
@@ -131,6 +140,8 @@ class Recorder:
                     entry.records,
                     entry.torn_bytes,
                 )
+            for aside in rawlog.set_aside(directory):
+                log.warning("%s holds bytes that no reader sees", aside)
             self._writer = rawlog.SegmentWriter(
                 directory, secrets.randbits(64), submit=self._sealer.submit
             )
@@ -245,9 +256,12 @@ class Recorder:
         while True:
             listed = await self._polymarket_tokens(client)
             fresh = [t for t in listed if t not in self.stats.tokens]
-            # Tokens of markets that have since closed do not count, or daily markets would use up
-            # the cap within days and nothing new would ever be captured.
-            still_open = len(listed) - len(fresh)
+            # Tokens of markets that have closed do not count, or daily markets would use up the cap
+            # within days. Being gone from the listing is not enough, because it only has the busiest
+            # events, so the venue is asked. Its answer, with the outcome, goes into the raw log too.
+            gone = sorted(self.stats.tokens - self._closed - set(listed))
+            self._closed |= await self._closed_among(client, gone)
+            still_open = len(self.stats.tokens - self._closed)
             fresh = fresh[: max(0, self.config.polymarket_max_tokens - still_open)]
             self.stats.tokens.update(fresh)
             size = self.config.tokens_per_connection
@@ -259,10 +273,11 @@ class Recorder:
     async def _polymarket_tokens(self, client: httpx.AsyncClient) -> list[str]:
         tokens: list[str] = []
         for tag in self.config.polymarket_tags:
+            url = f"{self.config.gamma_url}/events"
             events = await self._get(
                 client,
                 Source.POLYMARKET_REST,
-                f"{self.config.gamma_url}/events",
+                url,
                 {
                     "tag_slug": tag,
                     "closed": "false",
@@ -272,32 +287,59 @@ class Recorder:
                 },
             )
             for event in events if isinstance(events, list) else []:
-                for market in event.get("markets") or []:
+                markets = event.get("markets") if isinstance(event, dict) else None
+                for market in markets or []:
                     # Inactive markets are unnamed placeholders ("Will bf be head of state ...").
                     # They accept a subscription and then never send a single message.
-                    tradable = market.get("active") and market.get("enableOrderBook")
-                    if market.get("closed") or not tradable:
-                        continue
-                    with contextlib.suppress(ValueError, TypeError):
-                        tokens.extend(json.loads(market["clobTokenIds"]))
+                    with self._odd_metadata(url):
+                        tradable = market.get("active") and market.get("enableOrderBook")
+                        if tradable and not market.get("closed"):
+                            tokens.extend(_tokens(market))
         return list(dict.fromkeys(tokens))
+
+    async def _closed_among(self, client: httpx.AsyncClient, tokens: list[str]) -> set[str]:
+        """Those tokens whose market the venue lists as closed."""
+        url, closed = f"{self.config.gamma_url}/markets", set()
+        for start in range(0, len(tokens), TOKENS_PER_QUERY):
+            asked = tokens[start : start + TOKENS_PER_QUERY]
+            page = await self._get(
+                client,
+                Source.POLYMARKET_REST,
+                url,
+                {"closed": "true", "limit": len(asked), "clob_token_ids": asked},
+            )
+            for market in page if isinstance(page, list) else []:
+                with self._odd_metadata(url):
+                    if market.get("closed"):
+                        closed.update(_tokens(market))
+        return closed & set(tokens)
+
+    @contextlib.contextmanager
+    def _odd_metadata(self, url: str) -> Iterator[None]:
+        """Skips one market that makes no sense. That must not stop the order books."""
+        try:
+            yield
+        except (ValueError, KeyError, TypeError, AttributeError) as error:
+            self._note(Kind.NOTE, event="odd_metadata", url=url, error=repr(error))
 
     async def _kalshi_loop(self, client: httpx.AsyncClient) -> None:
         while True:
             started = time.monotonic()
+            url = f"{self.config.kalshi_url}/markets"
             for series in self.config.kalshi_series:
                 page = await self._get(
                     client,
                     Source.KALSHI_REST,
-                    f"{self.config.kalshi_url}/markets",
+                    url,
                     {"series_ticker": series, "status": "open", "limit": 200},
                 )
-                for market in (page or {}).get("markets") or []:
-                    await self._get(
-                        client,
-                        Source.KALSHI_REST,
-                        f"{self.config.kalshi_url}/markets/{market['ticker']}/orderbook",
-                    )
+                tickers: list[str] = []
+                with self._odd_metadata(url):
+                    for market in (page or {}).get("markets") or []:
+                        with self._odd_metadata(url):
+                            tickers.append(market["ticker"])
+                for ticker in tickers:
+                    await self._get(client, Source.KALSHI_REST, f"{url}/{ticker}/orderbook")
                     await asyncio.sleep(0.12)  # about 8 requests/s at most
             await asyncio.sleep(max(1.0, self.config.kalshi_poll_s - (time.monotonic() - started)))
 

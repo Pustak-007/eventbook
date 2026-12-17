@@ -342,8 +342,31 @@ def test_torn_manifest_line_does_not_swallow_the_next_one(tmp_path):
     assert len(rawlog.unlisted_segments(tmp_path)) == 2
 
 
-def test_closed_markets_free_their_place_under_the_cap(tmp_path):
+@pytest.mark.parametrize("closed, then", [(True, [["a", "b"], ["d"]]), (False, [["a", "b"]])])
+def test_only_closed_markets_free_their_place_under_the_cap(tmp_path, closed, then):
+    """Token a leaves the listing. That alone can just mean that its event trades less now."""
     days = [json.dumps([{"markets": [market(*t)]}]).encode() for t in (["a", "b", "c"], ["b", "d"])]
-    venue = Venue(sends(), http_answers={"/events": [(200, d) for d in days]})
+    answer = json.dumps([market("a", closed=True)] if closed else []).encode()
+    answers = {"/events": [(200, d) for d in days], "/markets": [(200, answer)]}
+    venue = Venue(sends(), http_answers=answers)
     capture(venue, tmp_path, polymarket_max_tokens=2, universe_refresh_s=0.3)
-    assert [s["assets_ids"] for s in venue.subscriptions] == [["a", "b"], ["d"]]
+    assert [s["assets_ids"] for s in venue.subscriptions] == then
+
+
+def test_odd_metadata_is_noted_and_does_not_stop_the_capture(tmp_path):
+    no_tokens = market("x")
+    del no_tokens["clobTokenIds"]
+    numbers = market("x") | {"clobTokenIds": "[1, 2]"}
+    events = [7, {"markets": ["text", no_tokens, numbers, market("good")]}]
+    venue = Venue(
+        sends("a"),
+        http_answers={
+            "/events": [(200, json.dumps(events).encode())],
+            "/markets": [(200, b'["a list"]'), (200, b'{"markets": [{"no": "ticker"}]}')],
+        },
+    )
+    capture(venue, tmp_path, kalshi_series=("S", "T"))
+    assert venue.subscriptions[0]["assets_ids"] == ["good"]
+    assert "a" in timeline(tmp_path)
+    notes = [json.loads(r.payload) for r in rawlog.iter_records(tmp_path) if r.kind == Kind.NOTE]
+    assert [n["event"] for n in notes] == ["odd_metadata"] * 5
