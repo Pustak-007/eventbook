@@ -1,0 +1,124 @@
+{
+ "input": {
+  "segments": 13,
+  "sha256_of_segment_hashes": "8b0d2e4d5572eca4cea69141c35bcaba601bae936e09acf0b1e43e95bf5bf127"
+ },
+ "counts": {
+  "best_checked": 1959828,
+  "best_matches": 1959828,
+  "book_states": 1959828,
+  "changes": 2031002,
+  "connects": 11,
+  "disconnects_planned": 4,
+  "epoch_switches": 300,
+  "equal_trade_levels_checked": 20,
+  "equal_trade_levels_exact": 17,
+  "feed_quiet": 1,
+  "hash_absent_both_sides_empty": 152,
+  "hash_checked": 1963468,
+  "hash_matches": 1963468,
+  "hash_matches_after_last_trade_search": 1616,
+  "identical_trades": 26,
+  "joined_after_unnumbered_snapshot": 1266,
+  "joins_confirmed_by_hash": 1566,
+  "kalshi_book_vs_listing_checked": 3915,
+  "kalshi_book_vs_listing_differs": 80,
+  "kalshi_books": 3915,
+  "kalshi_listings": 3915,
+  "mid_message_best_differs": 6112,
+  "mid_message_changes": 71174,
+  "mirror_best_checked": 979914,
+  "mirror_depth_checked": 5332,
+  "polymarket_listings": 5993,
+  "raw_bytes": 814162180,
+  "records_connect": 11,
+  "records_disconnect": 4,
+  "records_frame": 984129,
+  "records_rest": 4279,
+  "segments": 13,
+  "segments_recovered": 0,
+  "sequence_steps_ok": 2029436,
+  "snapshot_equals_rebuilt_book": 2524,
+  "snapshots": 3792,
+  "stored_bytes": 107355017,
+  "tick_size_differs_from_listing": 2,
+  "torn_bytes": 0,
+  "trade_level_differs": 30,
+  "trade_levels_checked": 1388,
+  "trade_levels_exact": 1358,
+  "trades": 1680
+ },
+ "schemas": {
+  "price_change": 979914,
+  "book, sequenced": 2524,
+  "last_trade_price": 1680,
+  "book, first": 832,
+  "book, first, version": 436
+ },
+ "quarantined": {},
+ "subscribed_assets": 1264,
+ "subscribed_without_snapshot": 298,
+ "epoch_switches": {
+  "51493a95-e015-4a73-9ef8-566a30d75b2a": {
+   "first_wall_ns": 1797520522971137000,
+   "assets": 300,
+   "survived": 300,
+   "not_from_one": 0,
+   "last_wall_ns": 1797520616281133000
+  }
+ },
+ "runs": [
+  {
+   "run_id": "6ef143f6f5a18733",
+   "first_wall_ns": 1797519753100094000,
+   "segments": 2,
+   "last_index": 1,
+   "last_wall_ns": 1797520637788534000
+  },
+  {
+   "run_id": "e5832aed07d955c6",
+   "first_wall_ns": 1797520639457480000,
+   "segments": 11,
+   "last_index": 10,
+   "last_wall_ns": 1797524959431624000
+  }
+ ],
+ "lag_ms": {
+  "n": 2033526,
+  "min": 144,
+  "max": 3262,
+  "p50": 186,
+  "p90": 325,
+  "p99": 1134,
+  "p999": 2309
+ },
+ "trade_level_difference_micro": {
+  "n": 30,
+  "min": 1,
+  "max": 6250,
+  "p50": 1,
+  "p90": 3333,
+  "p99": 6250,
+  "p999": 6250
+ },
+ "book_down_ms": {
+  "n": 302,
+  "min": 7273,
+  "max": 16040,
+  "p50": 15949,
+  "p90": 15966,
+  "p99": 15966,
+  "p999": 16040
+ },
+ "invalid_at_end": {
+  "no snapshot yet": 298
+ },
+ "examples": {
+  "feed_quiet": 1,
+  "identical_trades": 20,
+  "kalshi_book_vs_listing_differs": 20,
+  "trade_level_differs": 20
+ },
+ "unlisted_segments": [],
+ "longest_quiet_s": 48.722
+}

@@ -1,0 +1,128 @@
+[
+ {
+  "mutation": "record checksum not verified",
+  "file": "src/eventbook/rawlog.py",
+  "caught": true,
+  "by": "tests/test_rawlog.py::test_single_bit_flip_never_yields_a_wrong_record"
+ },
+ {
+  "mutation": "torn manifest line not closed off",
+  "file": "src/eventbook/rawlog.py",
+  "caught": true,
+  "by": "tests/test_recorder.py::test_torn_manifest_line_does_not_swallow_the_next_one"
+ },
+ {
+  "mutation": "half-written record left in the log",
+  "file": "src/eventbook/rawlog.py",
+  "caught": true,
+  "by": "tests/test_recorder.py::test_half_written_record_does_not_hide_later_ones"
+ },
+ {
+  "mutation": "failed background seal kept quiet",
+  "file": "src/eventbook/rawlog.py",
+  "caught": true,
+  "by": "tests/test_recorder.py::test_failed_background_seal_stops_the_recorder_and_is_retried"
+ },
+ {
+  "mutation": "drive cache not flushed (macOS)",
+  "file": "src/eventbook/rawlog.py",
+  "caught": true,
+  "by": "tests/test_rawlog.py::test_flush_empties_the_drive_cache_and_reports_real_errors[45-False]"
+ },
+ {
+  "mutation": "price rounded instead of refused",
+  "file": "src/eventbook/normalize.py",
+  "caught": true,
+  "by": "tests/test_normalize.py::test_to_micro_refuses_instead_of_rounding[0.0000001]"
+ },
+ {
+  "mutation": "best prices read as valid after every item",
+  "file": "src/eventbook/normalize.py",
+  "caught": true,
+  "by": "tests/test_dataset.py::test_book_equals_a_replay_of_the_raw_log_or_is_refused"
+ },
+ {
+  "mutation": "unparsable message dropped in silence",
+  "file": "src/eventbook/normalize.py",
+  "caught": true,
+  "by": "tests/test_normalize.py::test_bad_message_is_quarantined_and_its_neighbours_survive[broken1]"
+ },
+ {
+  "mutation": "sequence gap ignored",
+  "file": "src/eventbook/quality.py",
+  "caught": true,
+  "by": "tests/test_quality.py::test_lost_message_invalidates_until_the_next_snapshot"
+ },
+ {
+  "mutation": "epoch switch trusted without the hash",
+  "file": "src/eventbook/quality.py",
+  "caught": true,
+  "by": "tests/test_quality.py::test_clean_feed_raises_no_alarm"
+ },
+ {
+  "mutation": "blank hash accepted for a book with orders",
+  "file": "src/eventbook/quality.py",
+  "caught": true,
+  "by": "tests/test_quality.py::test_blank_hash_is_fine_for_an_emptied_book_and_only_then"
+ },
+ {
+  "mutation": "disconnect does not invalidate books",
+  "file": "src/eventbook/quality.py",
+  "caught": true,
+  "by": "tests/test_quality.py::test_disconnect_and_new_run_invalidate"
+ },
+ {
+  "mutation": "equal trades counted once",
+  "file": "src/eventbook/quality.py",
+  "caught": true,
+  "by": "tests/test_quality.py::test_level_hit_by_trades_must_lose_the_traded_size[sizes1-8-1]"
+ },
+ {
+  "mutation": "output written in place, not renamed",
+  "file": "src/eventbook/store.py",
+  "caught": true,
+  "by": "tests/test_store.py::test_kill_during_a_repair_harms_no_intact_file"
+ },
+ {
+  "mutation": "outputs not checked before reuse",
+  "file": "src/eventbook/store.py",
+  "caught": true,
+  "by": "tests/test_store.py::test_kill_during_a_repair_harms_no_intact_file"
+ },
+ {
+  "mutation": "code version left out of file names",
+  "file": "src/eventbook/store.py",
+  "caught": true,
+  "by": "tests/test_store.py::test_kill_dash_nine_at_every_step[rebuild"
+ },
+ {
+  "mutation": "as-of cut one nanosecond early",
+  "file": "src/eventbook/dataset.py",
+  "caught": true,
+  "by": "tests/test_dataset.py::test_an_outcome_is_invisible_until_it_was_received"
+ },
+ {
+  "mutation": "book read across a sequence gap",
+  "file": "src/eventbook/dataset.py",
+  "caught": true,
+  "by": "tests/test_dataset.py::test_book_equals_a_replay_of_the_raw_log_or_is_refused"
+ },
+ {
+  "mutation": "bitset: upper layers never cleared",
+  "file": "cpp/include/eventbook/bitset.hpp",
+  "caught": true,
+  "by": "tests/test_fastbook.py::test_every_state_equals_the_reference"
+ },
+ {
+  "mutation": "book: off-grid price rounded",
+  "file": "cpp/include/eventbook/book.hpp",
+  "caught": true,
+  "by": "tests/test_fastbook.py::test_a_price_off_the_grid_is_refused_and_changes_nothing"
+ },
+ {
+  "mutation": "SHA-1: wrong padding at 56 bytes",
+  "file": "cpp/include/eventbook/sha1.hpp",
+  "caught": true,
+  "by": "::the test process crashed"
+ }
+]
