@@ -7,7 +7,7 @@ import asyncio
 import logging
 from pathlib import Path
 
-from .recorder import Config, Recorder
+from .recorder import Config, LowDisk, Recorder
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -19,7 +19,12 @@ def main(argv: list[str] | None = None) -> int:
     arguments = parser.parse_args(argv)
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
     logging.getLogger("httpx").setLevel(logging.WARNING)
-    stats = asyncio.run(Recorder(Config(arguments.directory, duration_s=arguments.duration)).run())
+    config = Config(arguments.directory, duration_s=arguments.duration)
+    try:
+        stats = asyncio.run(Recorder(config).run())
+    except LowDisk as error:
+        logging.error("%s", error)
+        return 3  # lets a supervisor wait instead of restarting at once
     logging.info("done: frames=%d rest=%d", stats.frames, stats.rest)
     return 0
 

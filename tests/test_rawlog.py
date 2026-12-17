@@ -4,6 +4,7 @@ import subprocess
 import sys
 import textwrap
 import time
+from pathlib import Path
 
 import pytest
 from hypothesis import given, settings
@@ -116,7 +117,9 @@ def test_kill_dash_nine_loses_no_acknowledged_record(tmp_path, delay):
     log = tmp_path / "ack.txt"
     with open(log, "wb") as out:
         child = subprocess.Popen(
-            [sys.executable, "-c", textwrap.dedent(CHILD), str(tmp_path / "raw")], stdout=out
+            [sys.executable, "-c", textwrap.dedent(CHILD), str(tmp_path / "raw")],
+            stdout=out,
+            env={**os.environ, "PYTHONPATH": str(Path(rawlog.__file__).parents[1])},
         )
         deadline = time.time() + 20
         while log.stat().st_size == 0 and time.time() < deadline:

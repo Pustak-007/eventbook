@@ -134,7 +134,8 @@ def scan(buffer: bytes | memoryview) -> tuple[list[Record], int]:
     """
     view = memoryview(buffer)
     decode_segment_header(view)
-    offset, records = SEGMENT_HEADER_SIZE, []
+    offset = SEGMENT_HEADER_SIZE
+    records: list[Record] = []
     while offset + RECORD_HEADER_SIZE <= len(view):
         length, crc = RECORD_PREFIX.unpack_from(view, offset)
         end = offset + RECORD_HEADER_SIZE + length
@@ -159,6 +160,23 @@ def _fsync_dir(path: Path) -> None:
         os.fsync(fd)
     finally:
         os.close(fd)
+
+
+def _append_line(path: Path, line: bytes) -> None:
+    """Append one synced line, first closing off a line that a crash left torn.
+
+    Without the extra newline the new entry would be glued to the torn one, both would fail to
+    parse, and a perfectly good segment would vanish from every later read.
+    """
+    with open(path, "a+b") as handle:
+        size = handle.seek(0, os.SEEK_END)
+        torn = False
+        if size:
+            handle.seek(size - 1)
+            torn = handle.read(1) != b"\n"
+        handle.write((b"\n" if torn else b"") + line + b"\n")
+        handle.flush()
+        os.fsync(handle.fileno())
 
 
 def seal(open_path: Path, *, recovered: bool = False) -> SealedSegment:
@@ -195,10 +213,9 @@ def seal(open_path: Path, *, recovered: bool = False) -> SealedSegment:
         recovered=recovered,
         torn_bytes=torn,
     )
-    with open(final.parent / "manifest.jsonl", "ab") as handle:
-        handle.write(json.dumps(asdict(entry), sort_keys=True).encode() + b"\n")
-        handle.flush()
-        os.fsync(handle.fileno())
+    _append_line(
+        final.parent / "manifest.jsonl", json.dumps(asdict(entry), sort_keys=True).encode()
+    )
     open_path.unlink()
     _fsync_dir(final.parent)
     return entry
@@ -236,6 +253,12 @@ def read_manifest(directory: Path) -> dict[str, SealedSegment]:
             continue
         entries[entry.name] = entry
     return entries
+
+
+def unlisted_segments(directory: Path) -> list[str]:
+    """Sealed files the manifest does not mention. Anything here is data a reader would not see."""
+    listed = read_manifest(directory)
+    return sorted(p.name for p in directory.glob("*.seg.zst") if p.name not in listed)
 
 
 def load_segment(path: Path, expected: SealedSegment | None = None) -> bytes:
@@ -283,7 +306,8 @@ class SegmentWriter:
         self.max_age_s = max_age_s
         self.sync_interval_s = sync_interval_s
         self.sealed: list[SealedSegment] = []
-        self._submit = submit if submit is not None else lambda job: job()
+        self.seal_errors: list[tuple[Path, Exception]] = []
+        self._submit = submit
         self._index = 0
         directory.mkdir(parents=True, exist_ok=True)
         self._open()
@@ -291,7 +315,7 @@ class SegmentWriter:
     def _open(self) -> None:
         created = time.time_ns()
         self._path = self.directory / f"{created:020d}-{self._index:06d}.seg.open"
-        self._file = open(self._path, "xb", buffering=0)
+        self._file = open(self._path, "xb", buffering=0)  # noqa: SIM115 (held until rotation)
         self._file.write(encode_segment_header(created, self.run_id, self._index))
         self._size = SEGMENT_HEADER_SIZE
         self._number = 0
@@ -316,9 +340,16 @@ class SegmentWriter:
                 payload,
             )
         )
-        written = self._file.write(data)
-        while written < len(data):
-            written += self._file.write(data[written:])
+        try:
+            written = self._file.write(data)
+            while written < len(data):
+                written += self._file.write(data[written:])
+        except OSError:
+            # Disk full can leave half a record behind. A reader stops at the first bad record, so
+            # leaving it would hide everything appended later.
+            self._file.truncate(self._size)
+            self._file.seek(self._size)
+            raise
         self._size += len(data)
         self._number += 1
         now = time.monotonic()
@@ -337,7 +368,26 @@ class SegmentWriter:
         os.fsync(self._file.fileno())
         self._file.close()
         path = self._path
-        self._submit(lambda: self.sealed.append(seal(path)))
+        if self._submit is None:
+            self.sealed.append(seal(path))
+        else:
+            self._submit(lambda: self._seal_in_background(path))
+
+    def _seal_in_background(self, path: Path) -> None:
+        # An exception inside an executor job is invisible unless someone asks its future for it.
+        # The open file is still on disk, so nothing is lost, but the owner has to be told.
+        try:
+            self.sealed.append(seal(path))
+        except Exception as error:
+            self.seal_errors.append((path, error))
+
+    def raise_seal_errors(self) -> None:
+        """Raise if any background seal failed. :func:`recover` will retry those segments."""
+        if self.seal_errors:
+            path, error = self.seal_errors[0]
+            raise RuntimeError(
+                f"{len(self.seal_errors)} segment(s) not sealed, first {path.name}"
+            ) from error
 
     def close(self) -> None:
         if not self._file.closed:

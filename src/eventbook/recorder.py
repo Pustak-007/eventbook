@@ -16,9 +16,11 @@ import secrets
 import shutil
 import signal
 import time
+from collections.abc import Coroutine
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Any
 
 import httpx
 import websockets
@@ -36,7 +38,12 @@ KALSHI = "https://api.elections.kalshi.com/trade-api/v2"
 @dataclass(frozen=True)
 class Config:
     directory: Path
-    polymarket_tags: tuple[str, ...] = ("geopolitics", "weather", "natural-disasters", "earthquakes")
+    polymarket_tags: tuple[str, ...] = (
+        "geopolitics",
+        "weather",
+        "natural-disasters",
+        "earthquakes",
+    )
     polymarket_max_events: int = 60
     polymarket_max_tokens: int = 600
     tokens_per_connection: int = 150
@@ -52,6 +59,19 @@ class Config:
     silence_s: float = 30.0
     min_free_bytes: int = 8 * 1024**3
     duration_s: float | None = None
+    watchdog_s: float = 60.0
+    backoff_base_s: float = 0.5
+    gamma_url: str = GAMMA
+    clob_ws_url: str = CLOB_WS
+    kalshi_url: str = KALSHI
+
+
+class Silent(Exception):
+    """Nothing arrived, not even a PONG, so the connection is dead even if TCP has not noticed."""
+
+
+class CaptureFailed(RuntimeError):
+    """The recorder can no longer guarantee that what it receives is stored."""
 
 
 @dataclass
@@ -65,8 +85,12 @@ class Stats:
     tokens: set[str] = field(default_factory=set)
 
 
+class LowDisk(CaptureFailed):
+    """Refusing to start: the disk is nearly full."""
+
+
 def rest_payload(url: str, status: int, sent_wall_ns: int, body: bytes) -> bytes:
-    """One JSON header line, then the body verbatim. Knowing when a poll was *sent* bounds its age."""
+    """One JSON header line, then the body verbatim. The send time bounds its age."""
     head = json.dumps({"url": url, "status": status, "sent_wall_ns": sent_wall_ns}, sort_keys=True)
     return head.encode() + b"\n" + body
 
@@ -84,6 +108,7 @@ class Recorder:
         self._sealer = ThreadPoolExecutor(max_workers=1, thread_name_prefix="sealer")
         self._tasks: set[asyncio.Task] = set()
         self._next_connection = 0
+        self._failure: BaseException | None = None
 
     # -- life cycle ---------------------------------------------------------------------------
 
@@ -93,9 +118,18 @@ class Recorder:
         with open(directory / "LOCK", "w") as lock:
             # Two writers in one directory would break recovery, so refuse to start a second one.
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            free = shutil.disk_usage(directory).free
+            if free < self.config.min_free_bytes:
+                # Checked before opening a segment, or a supervisor that restarts us would fill the
+                # rest of the disk with tiny files.
+                raise LowDisk(f"low disk: {free} bytes free")
             for entry in rawlog.recover(directory):
-                log.warning("recovered %s: %d records, %d torn bytes",
-                            entry.name, entry.records, entry.torn_bytes)
+                log.warning(
+                    "recovered %s: %d records, %d torn bytes",
+                    entry.name,
+                    entry.records,
+                    entry.torn_bytes,
+                )
             self._writer = rawlog.SegmentWriter(
                 directory, secrets.randbits(64), submit=self._sealer.submit
             )
@@ -108,17 +142,22 @@ class Recorder:
                     self._spawn(self._universe_loop(client))
                     self._spawn(self._kalshi_loop(client))
                     self._spawn(self._watchdog())
-                    with contextlib.suppress(asyncio.TimeoutError):
+                    with contextlib.suppress(TimeoutError):
                         await asyncio.wait_for(self._stop.wait(), self.config.duration_s)
                     for task in list(self._tasks):
                         task.cancel()
                     await asyncio.gather(*self._tasks, return_exceptions=True)
             finally:
-                self._writer.close()
-                self._sealer.shutdown(wait=True)
+                try:
+                    self._writer.close()
+                finally:
+                    self._sealer.shutdown(wait=True)
+        if self._failure is not None:
+            raise CaptureFailed("a capture task failed") from self._failure
+        self._writer.raise_seal_errors()
         return self.stats
 
-    def _spawn(self, coroutine) -> None:
+    def _spawn(self, coroutine: Coroutine[object, object, None]) -> None:
         task = asyncio.create_task(coroutine)
         self._tasks.add(task)
 
@@ -127,34 +166,55 @@ class Recorder:
             if not done.cancelled() and done.exception() is not None:
                 # A silently dead task would look like a quiet market. Stop loudly instead.
                 log.error("task failed, stopping", exc_info=done.exception())
+                self._failure = self._failure or done.exception()
                 self._stop.set()
 
         task.add_done_callback(finished)
 
+    def _append(self, kind: Kind, source: Source, payload: bytes) -> None:
+        # A disk error is an OSError, and so is a dropped connection. Keep them apart, or a full
+        # disk would be handled as a network problem and retried for ever.
+        try:
+            self._writer.append(kind, source, payload)
+        except OSError as error:
+            raise CaptureFailed("cannot write to the raw log") from error
+
     def _note(self, kind: Kind, **payload: object) -> None:
-        self._writer.append(kind, Source.RECORDER, json.dumps(payload, sort_keys=True).encode())
+        self._append(kind, Source.RECORDER, json.dumps(payload, sort_keys=True).encode())
 
     async def _watchdog(self) -> None:
         while True:
             free = shutil.disk_usage(self.config.directory).free
             s = self.stats
-            log.info("frames=%d bytes=%d rest=%d rest_errors=%d tokens=%d disconnects=%d free_gb=%.1f",
-                     s.frames, s.frame_bytes, s.rest, s.rest_errors, len(s.tokens), s.disconnects,
-                     free / 1e9)
+            log.info(
+                "frames=%d bytes=%d rest=%d rest_errors=%d tokens=%d disconnects=%d free_gb=%.1f",
+                s.frames,
+                s.frame_bytes,
+                s.rest,
+                s.rest_errors,
+                len(s.tokens),
+                s.disconnects,
+                free / 1e9,
+            )
+            self._writer.raise_seal_errors()
             if free < self.config.min_free_bytes:
                 self._note(Kind.NOTE, event="stopped", reason="low disk", free_bytes=free)
                 log.error("low disk, stopping")
                 self._stop.set()
                 return
-            await asyncio.sleep(60)
+            await asyncio.sleep(self.config.watchdog_s)
 
     # -- REST ---------------------------------------------------------------------------------
 
     async def _get(
-        self, client: httpx.AsyncClient, source: Source, url: str, params: dict | None = None,
+        self,
+        client: httpx.AsyncClient,
+        source: Source,
+        url: str,
+        params: dict | None = None,
         attempts: int = 4,
-    ) -> object | None:
-        """GET, store the verbatim body (also of failures), return parsed JSON or ``None``."""
+    ) -> Any:
+        """GET and store the verbatim body, also of failures. Returns parsed JSON or ``None``."""
         for attempt in range(attempts):
             sent = time.time_ns()
             try:
@@ -163,18 +223,21 @@ class Recorder:
                 self.stats.rest_errors += 1
                 self._note(Kind.NOTE, event="rest_error", url=url, error=repr(error))
             else:
-                self._writer.append(Kind.REST, source, rest_payload(
-                    str(response.url), response.status_code, sent, response.content))
+                self._append(
+                    Kind.REST,
+                    source,
+                    rest_payload(str(response.url), response.status_code, sent, response.content),
+                )
                 self.stats.rest += 1
                 if response.status_code == 200:
                     try:
                         return response.json()
-                    except json.JSONDecodeError:
+                    except ValueError:
                         pass
                 self.stats.rest_errors += 1
                 if 400 <= response.status_code < 500 and response.status_code != 429:
                     return None  # retrying a client error cannot help
-            await asyncio.sleep(backoff(attempt, base=1.0))
+            await asyncio.sleep(backoff(attempt, base=2 * self.config.backoff_base_s))
         return None
 
     async def _universe_loop(self, client: httpx.AsyncClient) -> None:
@@ -191,11 +254,20 @@ class Recorder:
     async def _polymarket_tokens(self, client: httpx.AsyncClient) -> list[str]:
         tokens: list[str] = []
         for tag in self.config.polymarket_tags:
-            events = await self._get(client, Source.POLYMARKET_REST, f"{GAMMA}/events", {
-                "tag_slug": tag, "closed": "false", "order": "volume24hr", "ascending": "false",
-                "limit": self.config.polymarket_max_events})
+            events = await self._get(
+                client,
+                Source.POLYMARKET_REST,
+                f"{self.config.gamma_url}/events",
+                {
+                    "tag_slug": tag,
+                    "closed": "false",
+                    "order": "volume24hr",
+                    "ascending": "false",
+                    "limit": self.config.polymarket_max_events,
+                },
+            )
             for event in events if isinstance(events, list) else []:
-                for market in event.get("markets", []):
+                for market in event.get("markets") or []:
                     if market.get("closed") or not market.get("enableOrderBook"):
                         continue
                     with contextlib.suppress(ValueError, TypeError):
@@ -206,11 +278,18 @@ class Recorder:
         while True:
             started = time.monotonic()
             for series in self.config.kalshi_series:
-                page = await self._get(client, Source.KALSHI_REST, f"{KALSHI}/markets", {
-                    "series_ticker": series, "status": "open", "limit": 200})
-                for market in (page or {}).get("markets", []):
-                    await self._get(client, Source.KALSHI_REST,
-                                    f"{KALSHI}/markets/{market['ticker']}/orderbook")
+                page = await self._get(
+                    client,
+                    Source.KALSHI_REST,
+                    f"{self.config.kalshi_url}/markets",
+                    {"series_ticker": series, "status": "open", "limit": 200},
+                )
+                for market in (page or {}).get("markets") or []:
+                    await self._get(
+                        client,
+                        Source.KALSHI_REST,
+                        f"{self.config.kalshi_url}/markets/{market['ticker']}/orderbook",
+                    )
                     await asyncio.sleep(0.12)  # about 8 requests/s at most
             await asyncio.sleep(max(1.0, self.config.kalshi_poll_s - (time.monotonic() - started)))
 
@@ -222,18 +301,23 @@ class Recorder:
             reason = "unknown"
             opened = time.monotonic()
             try:
-                async with websockets.connect(CLOB_WS, max_size=None, ping_interval=None) as socket:
+                async with websockets.connect(
+                    self.config.clob_ws_url, max_size=None, ping_interval=None
+                ) as socket:
                     await socket.send(json.dumps({"assets_ids": tokens, "type": "market"}))
                     self.stats.connects += 1
                     self._note(Kind.CONNECT, connection=connection, assets_ids=tokens)
                     pinger = asyncio.create_task(self._ping(socket))
                     try:
                         while True:
-                            frame = await asyncio.wait_for(socket.recv(), self.config.silence_s)
+                            try:
+                                frame = await asyncio.wait_for(socket.recv(), self.config.silence_s)
+                            except TimeoutError:
+                                raise Silent(f"silent for {self.config.silence_s}s") from None
                             data = frame.encode() if isinstance(frame, str) else frame
                             if data == b"PONG":
                                 continue
-                            self._writer.append(Kind.FRAME, Source.POLYMARKET_WS, data)
+                            self._append(Kind.FRAME, Source.POLYMARKET_WS, data)
                             self.stats.frames += 1
                             self.stats.frame_bytes += len(data)
                     finally:
@@ -241,17 +325,17 @@ class Recorder:
             except asyncio.CancelledError:
                 self._note(Kind.DISCONNECT, connection=connection, reason="shutdown")
                 raise
-            except asyncio.TimeoutError:
-                reason = f"silent for {self.config.silence_s}s"
+            except Silent as error:
+                reason = str(error)
             except (OSError, websockets.WebSocketException) as error:
                 reason = repr(error)
             self.stats.disconnects += 1
             self._note(Kind.DISCONNECT, connection=connection, reason=reason)
             log.warning("connection %d lost: %s", connection, reason)
             attempt = 0 if time.monotonic() - opened > 60 else attempt + 1
-            await asyncio.sleep(backoff(attempt))
+            await asyncio.sleep(backoff(attempt, base=self.config.backoff_base_s))
 
-    async def _ping(self, socket) -> None:
+    async def _ping(self, socket: websockets.ClientConnection) -> None:
         with contextlib.suppress(websockets.WebSocketException):
             while True:
                 await asyncio.sleep(self.config.ping_s)
