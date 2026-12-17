@@ -9,6 +9,7 @@ from __future__ import annotations
 from collections.abc import Iterable
 
 from .normalize import BID, Level
+from .venuehash import HashParameters, find_last_trade
 
 
 class ReferenceBook:
@@ -42,5 +43,22 @@ class ReferenceBook:
         bid, ask = self.best_bid(), self.best_ask()
         return bid is not None and ask is not None and bid >= ask
 
+    def is_empty(self) -> bool:
+        return not self.bids and not self.asks
+
     def equals(self, bids: Iterable[Level], asks: Iterable[Level]) -> bool:
         return self.bids == dict(bids) and self.asks == dict(asks)
+
+    def find_last_trade(
+        self,
+        venue_hash: str,
+        market: str,
+        asset: str,
+        venue_ms: int,
+        parameters: HashParameters,
+        guess: str,
+    ) -> str | None:
+        """See :func:`eventbook.venuehash.find_last_trade`."""
+        return find_last_trade(
+            venue_hash, market, asset, venue_ms, self.bids, self.asks, parameters, guess
+        )

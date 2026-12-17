@@ -19,11 +19,12 @@ from __future__ import annotations
 
 import json
 from collections import Counter, defaultdict
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
 from . import rawlog
+from .fastbook import LadderBook
 from .normalize import (
     MICRO,
     Connected,
@@ -41,7 +42,7 @@ from .normalize import (
 )
 from .rawlog import Kind, Record, SealedSegment
 from .refbook import ReferenceBook
-from .venuehash import HashParameters, find_last_trade, to_text
+from .venuehash import HashParameters, to_text
 
 EXAMPLES = 20
 QUIET_S = 5.0
@@ -49,7 +50,7 @@ QUIET_S = 5.0
 
 @dataclass(slots=True)
 class Asset:
-    book: ReferenceBook = field(default_factory=ReferenceBook)
+    book: LadderBook | ReferenceBook
     valid: bool = False
     why_invalid: str = "no snapshot yet"
     epoch: str | None = None
@@ -62,14 +63,20 @@ class Asset:
 
 
 class Checker:
-    """Feed it records in capture order, then read :meth:`report`."""
+    """Feed it records in capture order, then read :meth:`report`.
 
-    def __init__(self) -> None:
+    ``engine`` picks the book: ``"fast"`` (C++) or ``"reference"``. Both must give the same report.
+    """
+
+    def __init__(self, engine: str = "fast") -> None:
+        if engine not in ("fast", "reference"):
+            raise ValueError(f"unknown engine {engine!r}")
+        self.engine = engine
         self.counts: Counter[str] = Counter()
         self.schemas: Counter[str] = Counter()
         self.quarantined: Counter[str] = Counter()
         self.examples: dict[str, list[dict[str, Any]]] = defaultdict(list)
-        self.assets: dict[str, Asset] = defaultdict(Asset)
+        self.assets: dict[str, Asset] = defaultdict(self._new_asset)
         self.parameters: dict[str, HashParameters] = {}
         self.other: dict[str, str] = {}  # YES token -> NO token and back
         self.kalshi_listed: dict[str, tuple[int, int]] = {}
@@ -85,6 +92,15 @@ class Checker:
         self._place: dict[str, Any] = {}
         self._now_ns = 0
         self._message_started: dict[str, bool] = {}
+
+    def _new_asset(self) -> Asset:
+        if self.engine == "reference":
+            return Asset(ReferenceBook())
+        return Asset(LadderBook(on_regrid=self._regridded))
+
+    def _regridded(self, price: int, tick: int) -> None:
+        """A price finer than any seen before. The book stays exact; somebody should know."""
+        self._anomaly("price_off_grid", price=price, new_tick=tick)
 
     # -- input --------------------------------------------------------------------------------
 
@@ -279,7 +295,7 @@ class Checker:
         self, asset: Asset, market: str, name: str, venue_ms: int, venue_hash: str | None
     ) -> None:
         parameters = self.parameters.get(name)
-        if venue_hash is None and not asset.book.bids and not asset.book.asks:
+        if venue_hash is None and asset.book.is_empty():
             # The venue's message said both sides are empty, and ours are: nothing is left to check.
             self.counts["hash_absent_both_sides_empty"] += 1
             asset.needs_hash = asset.switched = False
@@ -290,15 +306,8 @@ class Checker:
                 self._invalidate(asset, "unconfirmed join")
             return
         self.counts["hash_checked"] += 1
-        found = find_last_trade(
-            venue_hash,
-            market,
-            name,
-            venue_ms,
-            asset.book.bids,
-            asset.book.asks,
-            parameters,
-            asset.last_trade,
+        found = asset.book.find_last_trade(
+            venue_hash, market, name, venue_ms, parameters, asset.last_trade
         )
         if found is None:
             self._anomaly("hash_mismatch", asset=name)
@@ -444,9 +453,9 @@ def _quantiles(counts: Counter[int]) -> dict[str, int]:
     return out
 
 
-def check_directory(directory: Path) -> dict[str, Any]:
+def check_directory(directory: Path, engine: str = "fast") -> dict[str, Any]:
     """Quality report for every sealed segment. Segments still being written are left alone."""
-    checker = Checker()
+    checker = Checker(engine)
     for entry, records in rawlog.iter_segments(directory):
         checker.segment(entry, records)
     return checker.report() | {"unlisted_segments": rawlog.unlisted_segments(directory)}

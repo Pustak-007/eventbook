@@ -1,6 +1,6 @@
 [build-system]
-requires = ["hatchling"]
-build-backend = "hatchling.build"
+requires = ["scikit-build-core>=0.11", "pybind11>=3"]
+build-backend = "scikit_build_core.build"
 
 [project]
 name = "eventbook"
@@ -16,11 +16,13 @@ dev = ["hypothesis>=6", "mypy>=1.10", "pytest>=8", "ruff>=0.9"]
 [project.scripts]
 eventbook = "eventbook.cli:main"
 
-[tool.hatch.build.targets.wheel]
-packages = ["src/eventbook"]
+[tool.scikit-build]
+minimum-version = "build-system.requires"
+cmake.build-type = "Release"
+wheel.packages = ["src/eventbook"]
+build-dir = "build/{wheel_tag}"
 
 [tool.pytest.ini_options]
-pythonpath = ["src"]
 testpaths = ["tests"]
 
 [tool.ruff]

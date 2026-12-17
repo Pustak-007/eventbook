@@ -20,9 +20,16 @@ def main(argv: list[str] | None = None) -> int:
     record.add_argument("--duration", type=float, help="seconds; default is until stopped")
     quality = commands.add_parser("quality", help="replay a raw log and report every anomaly")
     quality.add_argument("directory", type=Path)
+    quality.add_argument(
+        "--engine",
+        choices=["fast", "reference"],
+        default="fast",
+        help="C++ book, or the slow Python one it is tested against",
+    )
     arguments = parser.parse_args(argv)
     if arguments.command == "quality":
-        print(json.dumps(check_directory(arguments.directory), indent=1, ensure_ascii=False))
+        report = check_directory(arguments.directory, arguments.engine)
+        print(json.dumps(report, indent=1, ensure_ascii=False))
         return 0
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
     logging.getLogger("httpx").setLevel(logging.WARNING)
