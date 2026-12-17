@@ -332,7 +332,7 @@ the last state, or an occasional snapshot, proves little about the states in bet
 
 The software has \testCases{} test cases in \testFunctions{} functions. Many are properties checked on random input~\cite{claessen2000,maciver2019}.
 The fast book and the fast hash are tested against slow, obvious Python versions on the same input~\cite{mckeeman1998}, and the whole checker must give the same report, byte for byte, with
-either engine. The model venue used in tests computes its hashes with code of its own, so that a shared mistake cannot hide.
+either engine. The C++ book also runs under the address and undefined-behaviour sanitizers, on Linux. The model venue used in tests computes its hashes with code of its own, so that a shared mistake cannot hide.
 The raw log is also killed at every step that changes the disk while it seals segments in the background, and the store at every step of a build.
 Table~\ref{tab:failures} lists the faults that are injected and what must happen. The generator of this paper refuses to run unless each named test passed.
 

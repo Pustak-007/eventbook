@@ -1,5 +1,7 @@
 # eventbook
 
+[![ci](https://github.com/Pustak-007/eventbook/actions/workflows/ci.yml/badge.svg)](https://github.com/Pustak-007/eventbook/actions/workflows/ci.yml)
+
 Crash-safe capture, validation and point-in-time replay of prediction-market order books
 (Polymarket and Kalshi), in Python and C++20.
 
