@@ -142,6 +142,25 @@ def test_missing_last_trade_is_recovered_without_hiding_errors():
     assert report["counts"]["hash_matches_after_last_trade_search"] == 2  # once per outcome
 
 
+def test_blank_hash_is_fine_for_an_emptied_book_and_only_then():
+    """On resolution the venue removes every order and sends ``"hash": ""``."""
+    venue = VenueModel()
+    messages = [venue.first_frame()]
+    orders = [("BUY", p, 0) for p in venue.bids] + [("SELL", p, 0) for p in venue.asks]
+    messages += [venue.change(forced=orders), venue.book(YES, numbered=True)]
+    for item in [*messages[1]["price_changes"], messages[2]]:
+        item["hash"] = ""
+    report = check(tape_of(messages))
+    assert alarms(report) == set()
+    assert report["counts"]["hash_absent_both_sides_empty"] == 3
+    assert report["invalid_at_end"] == {}
+
+    _, messages = clean_messages(n=1)
+    for item in messages[1]["price_changes"]:
+        item["hash"] = ""
+    assert alarms(check(tape_of(messages))) == {"hash_unchecked"}
+
+
 def test_snapshot_that_disagrees_is_reported():
     venue, messages = clean_messages()
     venue.bids[1] = 12345  # the venue's book moved without telling us

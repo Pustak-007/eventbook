@@ -279,6 +279,11 @@ class Checker:
         self, asset: Asset, market: str, name: str, venue_ms: int, venue_hash: str | None
     ) -> None:
         parameters = self.parameters.get(name)
+        if venue_hash is None and not asset.book.bids and not asset.book.asks:
+            # The venue's message said both sides are empty, and ours are: nothing is left to check.
+            self.counts["hash_absent_both_sides_empty"] += 1
+            asset.needs_hash = asset.switched = False
+            return
         if venue_hash is None or parameters is None:
             self.counts["hash_unchecked"] += 1
             if asset.needs_hash:

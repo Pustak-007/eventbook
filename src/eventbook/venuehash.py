@@ -4,6 +4,10 @@ Every book message and every change carries a SHA-1 of the venue's JSON renderin
 book after that message. Recomputing it from our levels therefore checks all depth, not just the
 best prices: a single wrong size anywhere gives a different hash.
 
+The field order is the one in Polymarket's open-source client (py-clob-client,
+``generate_orderbook_summary_hash``); version "v2" markets append a ``version`` field, which was
+found by trying the orders against captured messages.
+
 The rendering has one input the update stream does not always give: the last trade price. The venue
 may write it in terms of either outcome and with or without trailing zeros. When the value we last
 saw does not reproduce the hash we try every price on the 0.001 grid. That search has about two

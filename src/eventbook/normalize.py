@@ -64,7 +64,9 @@ class LevelChange:
     seq: int | None
     venue_ms: int
     closes_message: bool
-    venue_hash: str | None = None  # of the book after the whole message, like the best prices
+    # Of the book after the whole message, like the best prices. The venue leaves it blank once a
+    # resolved market's book has been emptied; that is a missing hash, not a wrong one.
+    venue_hash: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -256,7 +258,7 @@ def _book(m: dict[str, Any]) -> list[Event]:
             int(m["timestamp"]),
             m.get("epoch"),
             m.get("seq"),
-            m.get("hash"),
+            m.get("hash") or None,
             m.get("tick_size"),
             m.get("last_trade_price"),
         )
@@ -288,7 +290,7 @@ def _price_change(m: dict[str, Any]) -> list[Event]:
             item.get("seq"),
             int(m["timestamp"]),
             last[item["asset_id"]] == position,
-            item.get("hash"),
+            item.get("hash") or None,
         )
         for position, item in enumerate(items)
     ]
