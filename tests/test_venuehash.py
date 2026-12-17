@@ -1,3 +1,5 @@
+import hashlib
+
 import pytest
 from hypothesis import given
 from hypothesis import strategies as st
@@ -5,28 +7,37 @@ from hypothesis import strategies as st
 from eventbook.normalize import to_micro
 from eventbook.venuehash import HashParameters, find_last_trade, to_text
 
-# Two complete messages from the live feed stood here. They were taken out of the history before this
-# repository was published, because the venue's terms do not clearly allow redistribution.
-REAL: dict = {}
-pytest.skip("captured messages removed before publication", allow_module_level=True)
+# The venue's document typed out by hand, so the expected hash does not come from our renderer. The
+# anchor to the real venue is `eventbook quality` on a capture, which checks every update; captured
+# messages are not redistributed here.
+DOCUMENT = (
+    '{"market":"0xabc","asset_id":"123","timestamp":"1797520635515","hash":"",'
+    '"bids":[{"price":"0.001","size":"30"},{"price":"0.01","size":"10.5"},{"price":"0.97","size":"7"}],'
+    '"asks":[{"price":"0.999","size":"315"},{"price":"0.998","size":"150"}],'
+    '"min_order_size":"5","tick_size":"0.001","neg_risk":true,"last_trade_price":"0.540"%s}'
+)
+BIDS = {1_000: 30_000_000, 10_000: 10_500_000, 970_000: 7_000_000}
+ASKS = {998_000: 150_000_000, 999_000: 315_000_000}
 
 
-def arguments(version, neg_risk, bids=None):
-    digest, market, asset, ms, b, a, tick = REAL[version]
-    book = [{to_micro(p): to_micro(s) for p, s in side.items()} for side in (bids or b, a)]
-    return digest, market, asset, ms, *book, HashParameters("5", tick, neg_risk, version), ""
+def recover(version, bids=BIDS, guess="", **options):
+    ending = "" if version == "v1" else f',"version":"{version}"'
+    digest = hashlib.sha1((DOCUMENT % ending).encode()).hexdigest()
+    parameters = HashParameters("5", "0.001", True, version)
+    return find_last_trade(
+        digest, "0xabc", "123", 1797520635515, bids, ASKS, parameters, guess, **options
+    )
 
 
 @pytest.mark.parametrize("version", ["v1", "v2"])
-def test_reproduces_the_venue_hash_of_a_real_message(version):
-    results = [find_last_trade(*arguments(version, neg), search=False) for neg in (False, True)]
-    assert sorted(results, key=str) == ["", None]  # exactly one of the two settings is right
+def test_reproduces_the_hash_of_a_document_written_by_hand(version):
+    assert recover(version, guess="0.540", search=False) == "0.540"
+    assert recover(version, guess="0.54", search=False) is None
+    assert recover(version, guess="0.54") == "0.540"
 
 
 def test_one_wrong_size_deep_in_the_book_is_noticed():
-    wrong = REAL["v1"][4] | {"0.001": "31"}
-    for neg in (False, True):
-        assert find_last_trade(*arguments("v1", neg, bids=wrong)) is None
+    assert recover("v1", bids=BIDS | {1_000: 31_000_000}) is None
 
 
 @given(st.integers(0, 10**15))
