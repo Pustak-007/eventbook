@@ -2,14 +2,11 @@
 #include <pybind11/stl.h>
 
 #include <cstdint>
-#include <optional>
 #include <string>
 #include <string_view>
-#include <vector>
 
 #include "eventbook/book.hpp"
 #include "eventbook/render.hpp"
-#include "eventbook/sha1.hpp"
 
 namespace py = pybind11;
 using namespace eventbook;
@@ -22,33 +19,22 @@ py::dict to_dict(const Side& side) {
     return out;
 }
 
-// The first candidate c for which SHA-1(before_bids + bids + before_asks + asks + after + c + tail)
-// is the given digest.
-std::optional<std::string> first_match(const Book& book, std::string_view digest,
-                                       std::string_view before_bids, std::string_view before_asks,
-                                       std::string_view after, std::string_view tail,
-                                       const std::vector<std::string>& candidates) {
+// before_bids + bids + before_asks + asks + after, which is the venue's JSON of the whole book.
+py::bytes render(const Book& book, std::string_view before_bids, std::string_view before_asks,
+                 std::string_view after) {
     thread_local std::string text;  // keeps its capacity: a book is several kilobytes of JSON
     text.assign(before_bids);
     append_levels(text, book.bids(), false);
     text += before_asks;
     append_levels(text, book.asks(), true);
     text += after;
-    Sha1 started;
-    started.update(text);
-    for (const auto& candidate : candidates) {
-        Sha1 attempt = started;
-        attempt.update(candidate);
-        attempt.update(tail);
-        if (attempt.finish() == digest) return candidate;
-    }
-    return std::nullopt;
+    return py::bytes(text);
 }
 
 }  // namespace
 
 PYBIND11_MODULE(_core, m) {
-    m.doc() = "C++ order book and venue checksum. Use eventbook.fastbook instead of this module.";
+    m.doc() = "C++ order book. Use eventbook.fastbook instead of this module.";
     py::register_exception<OffGrid>(m, "OffGrid", PyExc_ValueError);
 
     py::class_<Book>(m, "Book")
@@ -66,7 +52,7 @@ PYBIND11_MODULE(_core, m) {
         .def("best_ask", &Book::best_ask)
         .def("is_crossed", &Book::is_crossed)
         .def("is_empty", [](const Book& b) { return b.bids().empty() && b.asks().empty(); })
-        .def("first_match", &first_match)
+        .def("render", &render, py::arg("before_bids"), py::arg("before_asks"), py::arg("after"))
         .def_property_readonly("tick", &Book::tick)
         .def_property_readonly("bids", [](const Book& b) { return to_dict(b.bids()); })
         .def_property_readonly("asks", [](const Book& b) { return to_dict(b.asks()); });
@@ -76,10 +62,5 @@ PYBIND11_MODULE(_core, m) {
         std::string out;
         append_decimal(out, micro);
         return out;
-    });
-    m.def("sha1_hex", [](const std::vector<std::string>& parts) {
-        Sha1 hasher;
-        for (const auto& part : parts) hasher.update(part);
-        return hasher.finish();
     });
 }

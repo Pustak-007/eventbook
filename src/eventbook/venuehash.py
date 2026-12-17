@@ -18,6 +18,7 @@ recover the missing field.
 from __future__ import annotations
 
 import hashlib
+import itertools
 import json
 from collections.abc import Iterator
 from dataclasses import dataclass
@@ -103,8 +104,15 @@ def find_last_trade(
     }
     head = json.dumps(document, separators=(",", ":"))[:-1] + ',"last_trade_price":"'
     tail = '"}' if parameters.version == "v1" else f'","version":"{parameters.version}"}}'
-    started = hashlib.sha1(head.encode(), usedforsecurity=False)
-    for text in (guess, *(CANDIDATES if search else ())):
+    return match_last_trade(venue_hash, head.encode(), tail, guess, search=search)
+
+
+def match_last_trade(
+    venue_hash: str, head: bytes, tail: str, guess: str, *, search: bool = True
+) -> str | None:
+    """The text between ``head`` and ``tail`` that gives the hash: the guess or a candidate."""
+    started = hashlib.sha1(head, usedforsecurity=False)
+    for text in itertools.chain((guess,), CANDIDATES if search else ()):
         attempt = started.copy()
         attempt.update((text + tail).encode())
         if attempt.hexdigest() == venue_hash:

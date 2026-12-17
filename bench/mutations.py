@@ -64,8 +64,9 @@ MUTATIONS = [
      "if ((layer[i / 64] &= ~bit(i)) != 0) return;", "layer[i / 64] &= ~bit(i); return;"),
     ("book: off-grid price rounded", "cpp/include/eventbook/book.hpp",
      "if (price % tick_ != 0) {\n            throw", "if (false) {\n            throw"),
-    ("SHA-1: wrong padding at 56 bytes", "cpp/include/eventbook/sha1.hpp",
-     "if (used > 56) {", "if (used > 57) {"),
+    ("rendering: trailing zero of a size kept", "cpp/include/eventbook/render.hpp",
+     "for (; fraction % 10 == 0; fraction /= 10) --places;",
+     "for (; fraction % 100 == 0; fraction /= 10) --places;"),
 ]  # fmt: skip
 
 

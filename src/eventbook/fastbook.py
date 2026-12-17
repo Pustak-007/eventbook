@@ -15,7 +15,7 @@ from functools import lru_cache
 from . import _core
 from ._core import OffGrid
 from .normalize import BID, Level
-from .venuehash import CANDIDATES, HashParameters
+from .venuehash import HashParameters, match_last_trade
 
 __all__ = ["DEFAULT_TICK", "LadderBook", "OffGrid"]
 
@@ -97,14 +97,9 @@ class LadderBook:
     ) -> str | None:
         """As :func:`eventbook.venuehash.find_last_trade`, which is the reference for this."""
         before_ms, after_bids, after_asks, tail = _frame(market, asset, parameters)
-        for candidates in ([guess], CANDIDATES):
-            found = self._core.first_match(
-                venue_hash, f'{before_ms}{venue_ms}","hash":"","bids":', after_bids, after_asks,
-                tail, candidates,
-            )  # fmt: skip
-            if found is not None:
-                return found
-        return None
+        before_bids = f'{before_ms}{venue_ms}","hash":"","bids":'
+        text = self._core.render(before_bids, after_bids, after_asks)
+        return match_last_trade(venue_hash, text, tail, guess)
 
 
 @lru_cache(maxsize=100_000)

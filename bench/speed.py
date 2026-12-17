@@ -9,6 +9,7 @@ turns, so that a slow spell of the machine does not fall on one of them only.
 from __future__ import annotations
 
 import argparse
+import functools
 import gc
 import hashlib
 import importlib.metadata
@@ -31,12 +32,49 @@ from eventbook.fastbook import LadderBook
 from eventbook.normalize import LevelChange, Snapshot, normalize
 from eventbook.quality import Asset, Checker
 from eventbook.refbook import ReferenceBook
+from eventbook.venuehash import HashParameters, to_text
 
 ENGINES: dict[str, Callable[[], LadderBook | ReferenceBook]] = {
     "fast": LadderBook,
     "reference": ReferenceBook,
 }
 REPEATS = 5
+
+
+def quick_python_hash(
+    book: ReferenceBook,
+    digest: str,
+    market: str,
+    asset: str,
+    venue_ms: int,
+    parameters: HashParameters,
+    last_trade: str,
+) -> bool:
+    """The venue's hash in Python written for speed, as a fairer rival for C++ than the reference.
+
+    It only tests the known last trade price, which is all that most messages need.
+    """
+
+    def side(levels: dict[int, int], descending: bool) -> str:
+        return ",".join(
+            [
+                f'{{"price":"{_text(p)}","size":"{_text(levels[p])}"}}'
+                for p in sorted(levels, reverse=descending)
+            ]
+        )
+
+    version = "" if parameters.version == "v1" else f',"version":"{parameters.version}"'
+    text = (
+        f'{{"market":"{market}","asset_id":"{asset}","timestamp":"{venue_ms}","hash":"",'
+        f'"bids":[{side(book.bids, False)}],"asks":[{side(book.asks, True)}],'
+        f'"min_order_size":"{parameters.min_order_size}","tick_size":"{parameters.tick_size}",'
+        f'"neg_risk":{"true" if parameters.neg_risk else "false"},'
+        f'"last_trade_price":"{last_trade}"{version}}}'
+    )
+    return hashlib.sha1(text.encode(), usedforsecurity=False).hexdigest() == digest
+
+
+_text = functools.lru_cache(maxsize=1_000_000)(to_text)
 
 
 def peak_bytes() -> int:
@@ -113,6 +151,7 @@ class Tape(Checker):
 
 def book_job(raw: Path, engine: str) -> dict[str, Any]:
     """Book and checksum alone, timed per message of one asset, on the first segment."""
+    quick, engine = engine == "quick", "reference" if engine == "quick" else engine
     tape = Tape()
     entry, records = next(rawlog.iter_segments(raw))
     tape.segment(entry, records)
@@ -138,7 +177,10 @@ def book_job(raw: Path, engine: str) -> dict[str, Any]:
             book.set_level(side, price, size)
         best = (book.best_bid(), book.best_ask())
         t1 = clock()
-        found = book.find_last_trade(*arguments)
+        if quick:
+            found = quick_python_hash(book, *arguments) or None
+        else:
+            found = book.find_last_trade(*arguments)
         t2 = clock()
         update_ns.append(t1 - t0)
         hash_ns.append(t2 - t1)
@@ -226,12 +268,13 @@ def run(raw: Path, repeats: int = REPEATS) -> dict[str, Any]:
     about = machine()
     for _ in range(repeats):
         for job in ("checker fast", "checker reference", "book fast", "book reference",
+                    "book quick",
                     "stages", "store"):  # fmt: skip
             runs.setdefault(job, []).append(in_own_process(raw, job))
     reports = {r["report_sha256"] for e in ENGINES for r in runs[f"checker {e}"]}
     if len(reports) != 1:
         raise SystemExit("the engines, or two runs, disagree: no speed is worth reporting")
-    if any(r["wrong"] for e in ENGINES for r in runs[f"book {e}"]):
+    if any(r["wrong"] for e in (*ENGINES, "quick") for r in runs[f"book {e}"]):
         raise SystemExit("a book was wrong during the benchmark")
     if len({r["sha256"] for r in runs["store"]}) != 1 or any(r["problems"] for r in runs["store"]):
         raise SystemExit("two builds of the store differ")

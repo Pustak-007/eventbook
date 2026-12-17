@@ -119,16 +119,6 @@ def test_tick_that_does_not_divide_one_is_refused(tick):
         LadderBook(tick)
 
 
-@given(st.lists(st.binary(max_size=200).map(lambda b: b.hex()), max_size=6))
-def test_sha1_equals_hashlib_however_the_text_is_cut(parts):
-    assert _core.sha1_hex(parts) == hashlib.sha1("".join(parts).encode()).hexdigest()
-
-
-def test_sha1_at_every_length_around_the_padding_boundaries():
-    for n in range(200):
-        assert _core.sha1_hex(["a" * n]) == hashlib.sha1(b"a" * n).hexdigest()
-
-
 @given(st.one_of(st.integers(0, 2 * MICRO), st.integers(0, 2**63 - 1)))
 def test_decimal_text_equals_python(value):
     assert _core.to_text(value) == to_text(value)
