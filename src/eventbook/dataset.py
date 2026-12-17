@@ -33,9 +33,10 @@ class BookAt:
     """A rebuilt book.
 
     ``unproven_joins`` counts the places since the snapshot where sequence numbers cannot show a
-    loss: after the first snapshot of a subscription, which has no number, and where the venue
-    restarted its numbering. If it is not zero, the best prices have been compared with the venue's,
-    but only the hash check on the raw log (``eventbook quality``) proves the depth behind them.
+    loss: after the first snapshot of a subscription, which has no number, and, if the caller
+    allowed it, where the venue restarted its numbering. If it is not zero, the best prices have
+    been compared with the venue's, but only the hash check on the raw log (``eventbook quality``)
+    proves the depth behind them.
     """
 
     book: ReferenceBook
@@ -56,7 +57,11 @@ def to_ns(when: int | datetime) -> int:
 
 
 class Dataset:
-    """The committed files of a store, as they were when this object was made."""
+    """The committed files of a store when this object was made.
+
+    Rebuilding the store with a new version of the code removes the old files. A query on an older
+    object then fails with an error from DuckDB; it never mixes versions. Make a new object.
+    """
 
     def __init__(self, store: Path) -> None:
         self.store = store
@@ -109,12 +114,16 @@ class PointInTime:
     def sql(self, query: str, parameters: list[Any] | None = None) -> duckdb.DuckDBPyConnection:
         return self.connection.execute(query, parameters or [])
 
-    def book(self, asset: str) -> BookAt:
+    def book(self, asset: str, *, across_restarts: bool = False) -> BookAt:
         """The Polymarket book of one asset at T, or :class:`BookUnavailable`.
 
         Starts from the last snapshot and refuses to cross a restart of the recorder, a lost
         connection, a missing segment or a hole in the sequence numbers. It also refuses a time at
         which nothing was being recorded: the last known book would only look like the book at T.
+
+        Where the venue restarted its numbering, a loss cannot be seen in the store, and the venue
+        advises to start again from a snapshot. Such a book is refused too, unless the caller asks
+        for it with ``across_restarts``, for instance after ``eventbook quality`` confirmed it.
         """
         row = self.sql(
             "SELECT run_id::VARCHAR, segment::VARCHAR, record, item, received_ns, bids, asks, "
@@ -154,6 +163,8 @@ class PointInTime:
                 if its_seq != seq + 1:
                     raise BookUnavailable(f"sequence gap: {seq} to {its_seq}")
             else:
+                if epoch is not None and not across_restarts:
+                    raise BookUnavailable("the venue restarted its numbering since the snapshot")
                 unproven += 1
             epoch, seq = its_epoch, its_seq
             book.set_level(side, price, size)

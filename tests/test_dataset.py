@@ -104,7 +104,7 @@ def test_book_equals_a_replay_of_the_raw_log_or_is_refused(tmp_path_factory, see
         for name in (YES, NO):
             truth = checker.assets[name]
             try:
-                found = view.book(name)
+                found = view.book(name, across_restarts=True)
             except BookUnavailable:
                 # Only one direction: the store may refuse nothing that the replay accepts.
                 assert not truth.valid
@@ -140,6 +140,17 @@ def test_reasons_for_refusing_a_book(tmp_path):
     end = write_capture(tmp_path / "run" / "raw", [tape], run_id=1)
     write_capture(tmp_path / "run" / "raw", [later], run_id=2, start_ns=end + 1)
     assert "restarted" in refused(tmp_path / "run")
+
+
+def test_a_restart_of_the_numbering_needs_the_callers_consent(tmp_path):
+    venue, tape = feed()
+    venue.restart()
+    venue.change(forced=[("BUY", 1, 5)])  # lost, and no number can show it
+    tape.frame(venue.change(forced=[("BUY", 2, 5)]))
+    write_capture(tmp_path / "raw", [tape])
+    assert "restarted its numbering" in refused(tmp_path)
+    found = Dataset(tmp_path / "store").everything().book(YES, across_restarts=True)
+    assert found.unproven_joins == 2
 
 
 def test_a_missing_segment_refuses_the_book(tmp_path):
