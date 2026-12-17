@@ -7,7 +7,7 @@ import hashlib
 import json
 import random
 
-from eventbook.rawlog import Kind, Record, SealedSegment, Source
+from eventbook.rawlog import Kind, Record, SealedSegment, SegmentWriter, Source
 
 YES, NO, MARKET = "11", "22", "0xabc"
 LISTING = {
@@ -152,3 +152,19 @@ class Tape:
 
 def segment_entry(run_id="r", index=0):
     return SealedSegment("s", run_id, index, 0, 0, 0, "", 10**15, 10**15 + 10**9, False, 0)
+
+
+def write_capture(directory, tapes, run_id=1, start_ns=10**15):
+    """Sealed segments on disk, one per tape, one second apart. Returns the last receipt time."""
+    writer = SegmentWriter(directory, run_id)
+    last_ns = start_ns
+    for k, tape in enumerate(tapes):
+        if k:
+            writer.rotate()
+        for record in tape.records:
+            last_ns = start_ns + k * 10**9 + record.mono_ns
+            writer.append(
+                record.kind, record.source, record.payload, wall_ns=last_ns, mono_ns=last_ns
+            )
+    writer.close()
+    return last_ns

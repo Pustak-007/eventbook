@@ -8,7 +8,13 @@ version = "0.1.0"
 description = "Crash-safe capture, validation and replay of prediction-market order books"
 requires-python = ">=3.12"
 authors = [{ name = "Pustak Poudel" }]
-dependencies = ["httpx>=0.28", "websockets>=15", "zstandard>=0.23"]
+dependencies = [
+    "duckdb>=1.2",
+    "httpx>=0.28",
+    "pyarrow>=18",
+    "websockets>=15",
+    "zstandard>=0.23",
+]
 
 [project.optional-dependencies]
 dev = ["hypothesis>=6", "mypy>=1.10", "pytest>=8", "ruff>=0.9"]
@@ -37,3 +43,7 @@ python_version = "3.12"
 packages = ["eventbook"]
 mypy_path = "src"
 disallow_untyped_defs = true
+
+[[tool.mypy.overrides]]
+module = ["pyarrow.*"]
+ignore_missing_imports = true

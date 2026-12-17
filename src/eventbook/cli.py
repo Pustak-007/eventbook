@@ -6,8 +6,10 @@ import argparse
 import asyncio
 import json
 import logging
+from dataclasses import asdict
 from pathlib import Path
 
+from . import store
 from .quality import check_directory
 from .recorder import Config, LowDisk, Recorder
 
@@ -26,11 +28,24 @@ def main(argv: list[str] | None = None) -> int:
         default="fast",
         help="C++ book, or the slow Python one it is tested against",
     )
+    build = commands.add_parser("build", help="turn sealed segments into Parquet tables")
+    verify = commands.add_parser("verify", help="check that the tables match the raw log")
+    for command in (build, verify):
+        command.add_argument("directory", type=Path)
+        command.add_argument("store", type=Path)
     arguments = parser.parse_args(argv)
     if arguments.command == "quality":
         report = check_directory(arguments.directory, arguments.engine)
         print(json.dumps(report, indent=1, ensure_ascii=False))
         return 0
+    if arguments.command == "build":
+        result = store.build(arguments.directory, arguments.store)
+        print(json.dumps(asdict(result), indent=1))
+        return 1 if result.failed else 0
+    if arguments.command == "verify":
+        problems = store.verify(arguments.directory, arguments.store)
+        print("\n".join(problems) or "ok")
+        return 1 if problems else 0
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
     logging.getLogger("httpx").setLevel(logging.WARNING)
     config = Config(arguments.directory, duration_s=arguments.duration)
