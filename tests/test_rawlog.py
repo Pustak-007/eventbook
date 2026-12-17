@@ -1,3 +1,6 @@
+import contextlib
+import errno
+import fcntl
 import os
 import signal
 import subprocess
@@ -137,3 +140,21 @@ def test_kill_dash_nine_loses_no_acknowledged_record(tmp_path, delay):
 
 settings.register_profile("default", deadline=None)
 settings.load_profile("default")
+
+
+@pytest.mark.skipif(not hasattr(fcntl, "F_FULLFSYNC"), reason="macOS only")
+@pytest.mark.parametrize("code, raised", [(errno.ENOTSUP, False), (errno.EIO, True)])
+def test_flush_empties_the_drive_cache_and_reports_real_errors(tmp_path, monkeypatch, code, raised):
+    asked = []
+
+    def refuse(descriptor, command):
+        asked.append(command)
+        raise OSError(code, "refused")
+
+    monkeypatch.setattr(rawlog.fcntl, "fcntl", refuse)
+    with (
+        open(tmp_path / "x", "wb") as handle,
+        pytest.raises(OSError) if raised else contextlib.nullcontext(),
+    ):
+        rawlog.flush(handle.fileno())
+    assert asked == [fcntl.F_FULLFSYNC]

@@ -31,6 +31,8 @@ prefix and seals it. Nothing is ever repaired by guessing.
 from __future__ import annotations
 
 import enum
+import errno
+import fcntl
 import hashlib
 import json
 import os
@@ -154,10 +156,26 @@ def scan(buffer: bytes | memoryview) -> tuple[list[Record], int]:
     return records, offset
 
 
+def flush(descriptor: int) -> None:
+    """``fsync`` that also empties the drive's own cache.
+
+    On macOS plain ``fsync`` hands the data to the drive and returns; a power cut can still lose or
+    reorder it. ``F_FULLFSYNC`` waits for the drive. Linux does both in ``fsync``.
+    """
+    os.fsync(descriptor)
+    full = getattr(fcntl, "F_FULLFSYNC", None)
+    if full is not None:
+        try:
+            fcntl.fcntl(descriptor, full)
+        except OSError as error:
+            if error.errno not in (errno.ENOTSUP, errno.EINVAL, errno.ENOTTY):
+                raise  # anything but "this file system cannot do that" is a failed write
+
+
 def _fsync_dir(path: Path) -> None:
     fd = os.open(path, os.O_RDONLY)
     try:
-        os.fsync(fd)
+        flush(fd)
     finally:
         os.close(fd)
 
@@ -176,7 +194,7 @@ def _append_line(path: Path, line: bytes) -> None:
             torn = handle.read(1) != b"\n"
         handle.write((b"\n" if torn else b"") + line + b"\n")
         handle.flush()
-        os.fsync(handle.fileno())
+        flush(handle.fileno())
 
 
 def seal(open_path: Path, *, recovered: bool = False) -> SealedSegment:
@@ -197,7 +215,7 @@ def seal(open_path: Path, *, recovered: bool = False) -> SealedSegment:
     with open(temporary, "wb") as handle:
         handle.write(packed)
         handle.flush()
-        os.fsync(handle.fileno())
+        flush(handle.fileno())
     os.replace(temporary, final)
     _fsync_dir(final.parent)
     entry = SealedSegment(
@@ -288,8 +306,8 @@ class SegmentWriter:
     """Single-threaded writer with bounded loss.
 
     Data reaches the kernel on every :meth:`append`, so killing the process loses nothing that was
-    appended. ``fsync`` runs at most every ``sync_interval_s``, so a power cut or kernel panic loses
-    at most that much.
+    appended. :func:`flush` runs at most every ``sync_interval_s``, so a power cut or kernel panic
+    loses at most that much, if the drive keeps its promise when told to flush.
 
     Sealing compresses a whole segment, which takes long enough to delay the next receipt timestamp.
     Pass ``submit`` (for example the ``submit`` method of a ONE-thread executor, so that manifest
@@ -360,7 +378,7 @@ class SegmentWriter:
         self._number += 1
         now = time.monotonic()
         if now - self._synced >= self.sync_interval_s:
-            os.fsync(self._file.fileno())
+            flush(self._file.fileno())
             self._synced = now
         if self._size >= self.max_bytes or now - self._opened >= self.max_age_s:
             self.rotate()
@@ -371,7 +389,7 @@ class SegmentWriter:
         self._open()
 
     def _close_current(self) -> None:
-        os.fsync(self._file.fileno())
+        flush(self._file.fileno())
         self._file.close()
         path = self._path
         if self._submit is None:

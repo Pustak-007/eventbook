@@ -247,7 +247,7 @@ def tables(
 def _sync_directory(path: Path) -> None:
     descriptor = os.open(path, os.O_RDONLY)
     try:
-        os.fsync(descriptor)
+        rawlog.flush(descriptor)
     finally:
         os.close(descriptor)
 
@@ -255,7 +255,7 @@ def _sync_directory(path: Path) -> None:
 def _publish(temporary: Path, final: Path) -> None:
     """Make a finished file visible under its name, complete or not at all."""
     with open(temporary, "rb") as handle:
-        os.fsync(handle.fileno())
+        rawlog.flush(handle.fileno())
     os.replace(temporary, final)
     _sync_directory(final.parent)
 
