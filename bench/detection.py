@@ -15,38 +15,27 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+import mirror
 import numpy as np
+from follow import (
+    HORIZON_NS,
+    LOST_NS,
+    SEED,
+    SITES,
+    Follower,
+    Message,
+    copy_of,
+    share_by_market,
+)
 
 from eventbook import rawlog
 from eventbook.fastbook import LadderBook
-from eventbook.normalize import MICRO, Event, LevelChange, Snapshot
-from eventbook.quality import Asset, Checker
+from eventbook.normalize import MICRO, LevelChange, Snapshot
+from eventbook.quality import Asset
 
 FAULTS = ("lost message", "lost minute", "ignored removal", "wrong size")
 CHECKS = ("sequence", "best price", "hash")
-SITES, SEED, RESAMPLES = 3_000, 20261217, 2_000
-HORIZON_NS, LOST_NS = 600 * 10**9, 60 * 10**9
 WITHIN = (1, 10, 100)
-
-Key = tuple[str, int]  # side, price
-
-
-@dataclass(slots=True)
-class Message:
-    """One asset's part of one price_change message."""
-
-    number: int
-    old_epoch: str | None
-    old_seq: int | None
-    before: tuple[dict[int, int], dict[int, int]] | None  # only copied where a fault is planned
-    changes: list[LevelChange] = field(default_factory=list)
-    sizes: dict[Key, int] = field(default_factory=dict)  # at the levels it touches, before it
-
-    def removed(self, asset: Asset) -> list[Key]:
-        return [k for k, size in self.sizes.items() if size and not asset.book.size_at(*k)]
-
-    def stored(self, asset: Asset) -> list[Key]:
-        return [k for k in self.sizes if asset.book.size_at(*k)]
 
 
 @dataclass(slots=True)
@@ -65,51 +54,6 @@ class Twin:
     blank_hash: bool = False  # the venue sent none with the first message after the fault
     ended: str = ""
     wrong_s: float = 0.0
-
-
-def copy_of(bids: dict[int, int], asks: dict[int, int]) -> LadderBook:
-    book = LadderBook(on_regrid=lambda price, tick: None)
-    book.replace(bids.items(), asks.items())
-    return book
-
-
-class Follower(Checker):
-    """A checker that also tells where each asset's part of a message begins and ends."""
-
-    def __init__(self, planned: dict[int, list[str]] | None = None) -> None:
-        super().__init__()
-        self.planned = planned or {}
-        self.messages = 0
-        self._open: dict[str, Message] = {}
-
-    def _event(self, event: Event) -> None:
-        if isinstance(event, Snapshot) and event.venue == "polymarket":
-            super()._event(event)
-            self.on_snapshot(event)
-            return
-        if not isinstance(event, LevelChange):
-            super()._event(event)
-            return
-        asset = self.assets[event.asset]
-        message = self._open.get(event.asset)
-        if message is None:
-            planned = self.messages in self.planned
-            message = self._open[event.asset] = Message(
-                self.messages, asset.epoch, asset.seq,
-                (asset.book.bids, asset.book.asks) if planned else None,
-            )  # fmt: skip
-            self.messages += 1
-        key = (event.side, event.price)
-        message.sizes.setdefault(key, asset.book.size_at(*key))
-        message.changes.append(event)
-        super()._event(event)
-        if event.closes_message:
-            del self._open[event.asset]
-            self.on_message(event, asset, message)
-
-    def on_message(self, last: LevelChange, asset: Asset, message: Message) -> None: ...
-
-    def on_snapshot(self, event: Snapshot) -> None: ...
 
 
 class Census(Follower):
@@ -236,13 +180,6 @@ class Experiment(Follower):
         self.active.clear()
 
 
-def interval(top: np.ndarray, bottom: np.ndarray, draws: np.ndarray) -> list[float]:
-    """Share and its 95% interval, resampling markets. ``top`` and ``bottom`` are per market."""
-    shares = top[draws].sum(axis=1) / np.maximum(bottom[draws].sum(axis=1), 1)
-    low, high = np.quantile(shares, [0.025, 0.975])
-    return [float(top.sum() / bottom.sum()), float(low), float(high)]
-
-
 def summary(twins: list[Twin]) -> dict[str, Any]:
     outcomes = Counter(t.ended if t.messages else "no later message" for t in twins)
     wrong = [t for t in twins if t.messages and t.ended != "harmless"]
@@ -251,8 +188,6 @@ def summary(twins: list[Twin]) -> dict[str, Any]:
         by_market[twin.market].append(twin)
     groups = list(by_market.values())
     bottom = np.array([len(g) for g in groups])
-    rng = np.random.default_rng(SEED)
-    draws = rng.integers(0, len(groups), (RESAMPLES, len(groups)))
     noticed: dict[str, Any] = {}
     for check in CHECKS:
         noticed[check] = {}
@@ -261,10 +196,7 @@ def summary(twins: list[Twin]) -> dict[str, Any]:
                 [sum(check in t.noticed and t.noticed[check] <= (limit or 10**9) for t in g)
                  for g in groups]
             )  # fmt: skip
-            noticed[check][str(limit or "ever")] = {
-                "share": interval(top, bottom, draws),
-                "markets_equal": interval(top / bottom, np.ones(len(groups)), draws),
-            }
+            noticed[check][str(limit or "ever")] = share_by_market(top, bottom)
     no_hash = [t for t in wrong if "hash" not in t.noticed]
     unseen = sorted(t.wrong_s for t in wrong if "best price" not in t.noticed)
     steps = sorted({round(10 ** (k / 10)) for k in range(41)})
@@ -313,6 +245,9 @@ def run(directory: Path, sites: int = SITES) -> dict[str, Any]:
     experiment = Experiment(dict(planned))
     replay(experiment)
     experiment.close()
+    pairs = mirror.Mirror(dict(planned))
+    replay(pairs)
+    pairs.close()
     return {
         "segments": len(names),
         "first_wall_ns": manifest[names[0]].first_wall_ns,
@@ -322,7 +257,9 @@ def run(directory: Path, sites: int = SITES) -> dict[str, Any]:
         "busiest_market_share": max(census.markets.values()) / census.markets.total(),
         "seed": SEED,
         "faults": {
-            fault: summary([t for t in experiment.finished if t.fault == fault]) for fault in FAULTS
+            fault: summary([t for t in experiment.finished if t.fault == fault])
+            | {"yes_against_no": mirror.summary([p for p in pairs.finished if p.fault == fault])}
+            for fault in FAULTS
         },
     }
 
