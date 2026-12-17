@@ -299,7 +299,7 @@ consistency, which is what Gebele et al.~\cite{gebele2026executable} used it for
 
 \begin{table}[t]
 \centering
-\caption{How the observation ended, seen from the best-price check, and how long the error lasted where that check never noticed it.}
+\caption{How the observation ended, seen from the best-price check, and how long the error lasted where that check never noticed it. Times are cut off at 600 seconds.}
 \label{tab:endings}
 \small
 \begin{tabular}{@{}lrrrrrr@{}}
@@ -387,7 +387,8 @@ Checking a hash after every message means writing out and hashing a whole book, 
 end of the first segment, each time. In Python that dominates everything. Table~\ref{tab:speed} compares the two engines on an \cpu{} with \memoryGB{}~GB of
 memory (Python~\python{}, \compiler{}). The recorder was running on the same machine during the test.
 
-In C++ the hash is \hashSpeedup{} times faster and the update with both best prices \updateSpeedup{} times. Both figures include the cost of calling
+The Python version is written to be obviously right, not fast: it looks at every level to find the best price. So the ratios say what checking costs here, not
+how fast Python could be made. In C++ the hash is \hashSpeedup{} times faster and the update with both best prices \updateSpeedup{} times. Both figures include the cost of calling
 C++ from Python, which is much of the update time. The whole check is \checkerSpeedup{} times faster, at about \rateFast{} changes per second, because the
 remaining time is elsewhere: reading JSON and building typed events in Python takes \parseSeconds{} of \checkerSeconds{}
 seconds. That is the next thing to improve, not the book. In these runs both engines checked

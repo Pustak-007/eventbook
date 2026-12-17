@@ -58,6 +58,8 @@ MUTATIONS = [
      "WHERE received_ns <= {as_of_ns}", "WHERE received_ns < {as_of_ns}"),
     ("book read across a sequence gap", "src/eventbook/dataset.py",
      "if its_seq != seq + 1:", "if False:"),
+    ("book read after the recording ended", "src/eventbook/dataset.py",
+     "if self.as_of_ns > _last_ns(newest) and", "if False and"),
     ("bitset: upper layers never cleared", "cpp/include/eventbook/bitset.hpp",
      "if ((layer[i / 64] &= ~bit(i)) != 0) return;", "layer[i / 64] &= ~bit(i); return;"),
     ("book: off-grid price rounded", "cpp/include/eventbook/book.hpp",
