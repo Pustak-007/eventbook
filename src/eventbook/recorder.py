@@ -38,14 +38,15 @@ KALSHI = "https://api.elections.kalshi.com/trade-api/v2"
 @dataclass(frozen=True)
 class Config:
     directory: Path
+    # In priority order: the token cap is filled from the first tag down.
     polymarket_tags: tuple[str, ...] = (
         "geopolitics",
-        "weather",
-        "natural-disasters",
         "earthquakes",
+        "natural-disasters",
+        "weather",
     )
     polymarket_max_events: int = 60
-    polymarket_max_tokens: int = 600
+    polymarket_max_tokens: int = 900
     tokens_per_connection: int = 150
     kalshi_series: tuple[str, ...] = (
         "KXBIGGESTQUAKE",
@@ -242,8 +243,12 @@ class Recorder:
 
     async def _universe_loop(self, client: httpx.AsyncClient) -> None:
         while True:
-            fresh = [t for t in await self._polymarket_tokens(client) if t not in self.stats.tokens]
-            fresh = fresh[: max(0, self.config.polymarket_max_tokens - len(self.stats.tokens))]
+            listed = await self._polymarket_tokens(client)
+            fresh = [t for t in listed if t not in self.stats.tokens]
+            # Tokens of markets that have since closed do not count, or daily markets would use up
+            # the cap within days and nothing new would ever be captured.
+            still_open = len(listed) - len(fresh)
+            fresh = fresh[: max(0, self.config.polymarket_max_tokens - still_open)]
             self.stats.tokens.update(fresh)
             size = self.config.tokens_per_connection
             for start in range(0, len(fresh), size):
@@ -268,7 +273,10 @@ class Recorder:
             )
             for event in events if isinstance(events, list) else []:
                 for market in event.get("markets") or []:
-                    if market.get("closed") or not market.get("enableOrderBook"):
+                    # Inactive markets are unnamed placeholders ("Will bf be head of state ...").
+                    # They accept a subscription and then never send a single message.
+                    tradable = market.get("active") and market.get("enableOrderBook")
+                    if market.get("closed") or not tradable:
                         continue
                     with contextlib.suppress(ValueError, TypeError):
                         tokens.extend(json.loads(market["clobTokenIds"]))

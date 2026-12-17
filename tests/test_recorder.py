@@ -16,9 +16,14 @@ from eventbook import rawlog, recorder
 from eventbook.rawlog import Kind, Source
 from eventbook.recorder import CaptureFailed, Config, LowDisk, Recorder
 
+
+def market(*tokens, **changes):
+    return {"active": True, "enableOrderBook": True, "clobTokenIds": json.dumps(tokens)} | changes
+
+
 EVENTS = [
-    {"markets": [{"enableOrderBook": True, "clobTokenIds": '["yes", "no"]'}]},
-    {"markets": [{"enableOrderBook": True, "closed": True, "clobTokenIds": '["old"]'}]},
+    {"markets": [market("yes", "no")]},
+    {"markets": [market("old", closed=True), market("placeholder", active=False)]},
     {"markets": None},
 ]
 
@@ -334,3 +339,10 @@ def test_torn_manifest_line_does_not_swallow_the_next_one(tmp_path):
     with contextlib.suppress(FileNotFoundError):
         manifest.unlink()
     assert len(rawlog.unlisted_segments(tmp_path)) == 2
+
+
+def test_closed_markets_free_their_place_under_the_cap(tmp_path):
+    days = [json.dumps([{"markets": [market(*t)]}]).encode() for t in (["a", "b", "c"], ["b", "d"])]
+    venue = Venue(sends(), http_answers={"/events": [(200, d) for d in days]})
+    capture(venue, tmp_path, polymarket_max_tokens=2, universe_refresh_s=0.3)
+    assert [s["assets_ids"] for s in venue.subscriptions] == [["a", "b"], ["d"]]
