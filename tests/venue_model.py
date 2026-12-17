@@ -132,12 +132,18 @@ class Tape:
 
     def __init__(self):
         self.records = []
+        self.waited_ns = 0
         self.rest("https://x/events", [{"markets": [LISTING]}])
         self.note(Kind.CONNECT, connection=0, assets_ids=[YES, NO])
 
     def add(self, kind, source, payload):
         n = len(self.records)
-        self.records.append(Record(10**15 + n * 10**6, n * 10**6, kind, source, n, payload))
+        at = n * 10**6 + self.waited_ns
+        self.records.append(Record(10**15 + at, at, kind, source, n, payload))
+
+    def wait(self, seconds):
+        """Time passes before the next record. Otherwise they are a millisecond apart."""
+        self.waited_ns += round(seconds * 10**9)
 
     def frame(self, message):
         self.add(Kind.FRAME, Source.POLYMARKET_WS, json.dumps(message).encode())

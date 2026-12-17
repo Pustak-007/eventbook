@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from collections import defaultdict
+from collections.abc import Callable
 from dataclasses import dataclass, field
 
 import numpy as np
@@ -12,6 +14,9 @@ from eventbook.quality import Asset, Checker
 
 SITES, SEED, RESAMPLES = 3_000, 20261217, 2_000
 HORIZON_NS, LOST_NS = 600 * 10**9, 60 * 10**9
+
+# Two ways an observation can end at its first check.
+AT_ONCE, NOTHING = "repaired by the next message", "changed nothing"
 
 Key = tuple[str, int]  # side, price
 
@@ -80,17 +85,32 @@ class Follower(Checker):
 
 
 def interval(top: np.ndarray, bottom: np.ndarray, draws: np.ndarray) -> list[float]:
-    """Share and its 95% interval, resampling markets. ``top`` and ``bottom`` are per market."""
+    """Share and its 95% interval. ``top`` and ``bottom`` are per group, ``draws`` picks groups."""
     shares = top[draws].sum(axis=1) / np.maximum(bottom[draws].sum(axis=1), 1)
     low, high = np.quantile(shares, [0.025, 0.975])
     return [float(top.sum() / bottom.sum()), float(low), float(high)]
 
 
-def share_by_market(top: np.ndarray, bottom: np.ndarray) -> dict[str, list[float]]:
-    """Both ways to average over markets: every wrong book equal, and every market equal."""
-    rng = np.random.default_rng(SEED)
-    draws = rng.integers(0, len(bottom), (RESAMPLES, len(bottom)))
-    return {
-        "share": interval(top, bottom, draws),
-        "markets_equal": interval(top / bottom, np.ones(len(bottom)), draws),
-    }
+def shares(cases: list[tuple[str, bool]], events: dict[str, str]) -> dict[str, list[float]]:
+    """Share of the cases that are true, where each case is (market, true or not).
+
+    Errors in one market are alike, and so are markets of one event, so the interval of ``share``
+    resamples events. ``share_by_market`` resamples markets, as the rule first said, and
+    ``markets_equal`` is the average over the markets that have a case, each counting the same.
+    """
+    found: dict[str, list[float]] = {}
+
+    def table(group: Callable[[str], str]) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+        sums: dict[str, list[int]] = defaultdict(lambda: [0, 0])
+        for market, true in cases:
+            sums[group(market)][0] += true
+            sums[group(market)][1] += 1
+        top, bottom = np.array(list(sums.values())).T
+        size = (RESAMPLES, len(sums))
+        return top, bottom, np.random.default_rng(SEED).integers(0, len(sums), size)
+
+    found["share"] = interval(*table(lambda market: events[market]))
+    top, bottom, draws = table(lambda market: market)
+    found["share_by_market"] = interval(top, bottom, draws)
+    found["markets_equal"] = interval(top / bottom, np.ones(len(bottom)), draws)
+    return found

@@ -256,9 +256,9 @@ class Recorder:
         while True:
             listed = await self._polymarket_tokens(client)
             fresh = [t for t in listed if t not in self.stats.tokens]
-            # Tokens of markets that have closed do not count, or daily markets would use up the cap
-            # within days. Being gone from the listing is not enough, because it only has the busiest
-            # events, so the venue is asked. Its answer, with the outcome, goes into the raw log too.
+            # Tokens of closed markets do not count, or daily markets would use up the cap within
+            # days. Being gone from the listing proves nothing, because it has only the busiest
+            # events, so the venue is asked. Its answer, with the outcome, is in the raw log too.
             gone = sorted(self.stats.tokens - self._closed - set(listed))
             self._closed |= await self._closed_among(client, gone)
             still_open = len(self.stats.tokens - self._closed)

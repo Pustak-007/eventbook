@@ -11,8 +11,18 @@ from collections import Counter, defaultdict
 from dataclasses import dataclass
 from typing import Any
 
-import numpy as np
-from follow import HORIZON_NS, LOST_NS, SEED, Follower, Key, Message, copy_of, share_by_market
+from follow import (
+    AT_ONCE,
+    HORIZON_NS,
+    LOST_NS,
+    NOTHING,
+    SEED,
+    Follower,
+    Key,
+    Message,
+    copy_of,
+    shares,
+)
 
 from eventbook.fastbook import LadderBook
 from eventbook.normalize import MICRO, LevelChange, Snapshot
@@ -33,6 +43,7 @@ class Pair:
     noticed: int | None = None  # number of frames it took
     with_snapshot: bool = False
     ended: str = ""
+    wrong_at_once: bool = True  # false for a loss that changes nothing
 
 
 def is_mirrored(a: LadderBook, b: LadderBook) -> bool:
@@ -95,7 +106,9 @@ class Mirror(Follower):
         if fault.startswith("lost"):
             books = {asset: self._before(asset) for asset in (name, other)}
             resumes = now + LOST_NS if fault == "lost minute" else now
-            return Pair(fault, market, now, resumes, books)
+            pair = Pair(fault, market, now, resumes, books)
+            pair.wrong_at_once = not self._is_right(pair)
+            return pair
         truths = {asset: self.assets[asset] for asset in (name, other)}
         books = {asset: copy_of(t.book.bids, t.book.asks) for asset, t in truths.items()}
         key: Key
@@ -124,17 +137,22 @@ class Mirror(Follower):
 
     def _check(self, pair: Pair) -> bool:
         pair.frames += 1
-        books = pair.books
-        if all(
-            (book.bids, book.asks) == (self.assets[name].book.bids, self.assets[name].book.asks)
-            for name, book in books.items()
-        ):
-            return self._end(pair, "harmless" if pair.frames == 1 else "repaired")
-        if not is_mirrored(*books.values()):
+        if self._is_right(pair):
+            return self._end(
+                pair,
+                (AT_ONCE if pair.wrong_at_once else NOTHING) if pair.frames == 1 else "repaired",
+            )
+        if not is_mirrored(*pair.books.values()):
             pair.noticed = pair.frames
-            pair.with_snapshot = bool(self._replaced & books.keys())
+            pair.with_snapshot = bool(self._replaced & pair.books.keys())
             return self._end(pair, "noticed")
         return True
+
+    def _is_right(self, pair: Pair) -> bool:
+        return all(
+            (book.bids, book.asks) == (self.assets[name].book.bids, self.assets[name].book.asks)
+            for name, book in pair.books.items()
+        )
 
     def _end(self, pair: Pair, why: str) -> bool:
         pair.ended = why
@@ -148,19 +166,16 @@ class Mirror(Follower):
         self.active.clear()
 
 
-def summary(pairs: list[Pair]) -> dict[str, Any]:
-    wrong = [p for p in pairs if p.frames and p.ended != "harmless"]
-    seen = [p for p in wrong if p.noticed is not None]
-    by_market: dict[str, list[Pair]] = defaultdict(list)
-    for pair in wrong:
-        by_market[pair.market].append(pair)
-    top = np.array([sum(p.noticed is not None for p in g) for g in by_market.values()])
-    bottom = np.array([len(g) for g in by_market.values()])
+def summary(pairs: list[Pair], events: dict[str, str]) -> dict[str, Any]:
+    damaged = [p for p in pairs if p.wrong_at_once]
+    lasting = [p for p in damaged if p.frames and p.ended != AT_ONCE]
+    seen = [p for p in lasting if p.noticed is not None]
     return {
         "outcomes": dict(Counter(p.ended if p.frames else "no later message" for p in pairs)),
-        "wrong_pairs": len(wrong),
+        "wrong_pairs": len(lasting),
         "noticed": len(seen),
         "noticed_at_once": sum(p.noticed == 1 for p in seen),
         "noticed_with_a_snapshot": sum(p.with_snapshot for p in seen),
-        **share_by_market(top, bottom),
+        "of_lasting": shares([(p.market, p.noticed is not None) for p in lasting], events),
+        "of_all": shares([(p.market, p.noticed is not None) for p in damaged], events),
     }

@@ -1,7 +1,9 @@
 # Rule for the fault-detection experiment
 
-Written and committed before the experiment was coded or run. Changes after the first run are listed
-at the end.
+Committed before the code of the experiment and before its first run on a capture. Changes and
+corrections made later are listed at the end, with the reason. (The history of this repository was
+edited once before publication, to take captured messages out of two old versions of a test. Dates,
+order and messages of the commits are the original ones.)
 
 **Question.** A consumer rebuilds a book and something goes wrong. Which check notices, and after how
 many messages? The checks compared are the ones a consumer of this feed could use: the venue's
@@ -81,3 +83,18 @@ same bootstrap over markets; how many of the notices came with a snapshot.
 **Expected beforehand.** No lost message or minute is noticed unless a snapshot repairs one of the two
 books first. Every error in one book only is noticed at once. An error that the consumer makes in both
 books alike would be invisible again; that follows from the definition and is not run.
+
+## Corrections after a review (2026-12-18, results known)
+1. **"Changed nothing" was wrong.** The rule leaves out twins that equal the truth at their first
+   check and calls them faults that changed nothing. In nearly every such case the book *was* wrong,
+   and the very next message repaired it before any check of its state could run. Only sequence
+   numbers can show such a loss. The shares defined above are still reported, now as shares of the
+   books that were *still wrong when the next message arrived*, and beside them the shares of all
+   books that were wrong at any time. This lowers the share of the hash after a lost message.
+2. **Intervals resample events, not markets.** Markets of one event move together. This makes the
+   intervals wider. Those over markets are in `results/detection.json` too.
+3. **"Every market weighted equally"** means every sampled market with a wrong book. Quiet markets
+   are rarely sampled, so it is not an average over all markets.
+4. Some cells follow from the definitions and are not findings: a wrong size always changes the hash
+   and never the best price, and sequence numbers cannot see an error of the consumer. The tables mark
+   them, and shares of different faults are no longer added up.

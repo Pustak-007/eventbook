@@ -20,10 +20,11 @@ from typing import Any
 from xml.etree import ElementTree
 
 import detection
+import listing
 import speed
 
 from eventbook import rawlog
-from eventbook.quality import check_directory
+from eventbook.quality import Checker
 
 # The speed test repeats everything ten times over, so it uses the first few segments only.
 SPEED_SEGMENTS = 4
@@ -50,6 +51,25 @@ def identity(raw: Path) -> dict[str, Any]:
         "segments": len(entries),
         "sha256_of_segment_hashes": hashlib.sha256(joined.encode()).hexdigest(),
     }
+
+
+def quality(raw: Path) -> dict[str, Any]:
+    """The report of ``eventbook quality``, and what the listing says about the odd tokens."""
+    checker = Checker()
+    for entry, records in rawlog.iter_segments(raw):
+        checker.segment(entry, records)
+    report = checker.report()
+    quiet = [case["seconds"] for case in report["examples"].get("feed_quiet", [])]
+    report["longest_quiet_s"] = max(quiet, default=0.0)
+    # Single cases hold the venue's own values. Their number is enough here.
+    report["examples"] = {name: len(cases) for name, cases in report["examples"].items()}
+    listed = listing.read(raw)
+    silent = checker.subscribed - checker.had_snapshot
+    report["silent_and_inactive"] = sum(not listed[token].active for token in silent)
+    blank = {listed[token].market: listed[token].question for token in checker.blank_hash}
+    report["blank_hash_markets"] = len(blank)
+    report["blank_hash_temperature_markets"] = sum("temperature" in q for q in blank.values())
+    return report
 
 
 def tests() -> dict[str, Any]:
@@ -87,12 +107,7 @@ def main() -> None:
     with tempfile.TemporaryDirectory() as folder:
         everything = freeze(arguments.raw, Path(folder) / "all", arguments.segments)
         first = freeze(arguments.raw, Path(folder) / "first", SPEED_SEGMENTS)
-        quality = check_directory(everything)
-        quiet = [case["seconds"] for case in quality["examples"].get("feed_quiet", [])]
-        quality["longest_quiet_s"] = max(quiet, default=0.0)
-        # Single cases hold the venue's own values. Their number is enough here.
-        quality["examples"] = {name: len(cases) for name, cases in quality["examples"].items()}
-        write("quality.json", {"input": identity(everything), **quality})
+        write("quality.json", {"input": identity(everything), **quality(everything)})
         write("detection.json", detection.run(everything))
         write("speed.json", {"input": identity(first), **speed.run(first, arguments.repeats)})
 
