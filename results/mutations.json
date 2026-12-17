@@ -108,10 +108,16 @@
   "by": "tests/test_dataset.py::test_book_equals_a_replay_of_the_raw_log_or_is_refused"
  },
  {
+  "mutation": "book read after the recording ended",
+  "file": "src/eventbook/dataset.py",
+  "caught": true,
+  "by": "tests/test_dataset.py::test_a_time_when_nothing_was_recorded_has_no_book"
+ },
+ {
   "mutation": "bitset: upper layers never cleared",
   "file": "cpp/include/eventbook/bitset.hpp",
   "caught": true,
-  "by": "tests/test_fastbook.py::test_every_state_equals_the_reference"
+  "by": "tests/test_detection.py::test_blank_hash_of_an_emptied_book_hides_a_leftover_level_from_the_hash"
  },
  {
   "mutation": "book: off-grid price rounded",
@@ -120,9 +126,9 @@
   "by": "tests/test_fastbook.py::test_a_price_off_the_grid_is_refused_and_changes_nothing"
  },
  {
-  "mutation": "SHA-1: wrong padding at 56 bytes",
-  "file": "cpp/include/eventbook/sha1.hpp",
+  "mutation": "rendering: trailing zero of a size kept",
+  "file": "cpp/include/eventbook/render.hpp",
   "caught": true,
-  "by": "::the test process crashed"
+  "by": "tests/test_dataset.py::test_book_equals_a_replay_of_the_raw_log_or_is_refused"
  }
 ]

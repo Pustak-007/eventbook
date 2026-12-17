@@ -28,7 +28,7 @@ jobs:
       - name: Paper numbers still follow from the stored results
         run: |
           python paper/make.py
-          git diff --exit-code paper/results.tex paper/tables
+          git diff --exit-code paper/results.tex paper/tables README.md
 
   sanitizers:
     runs-on: ubuntu-latest

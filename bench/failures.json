@@ -1,11 +1,14 @@
 [
  {"group": "Capture", "fault": "Process killed at a random moment", "response": "Every record acknowledged before the kill is recovered", "tests": ["test_rawlog::test_kill_dash_nine_loses_no_acknowledged_record"]},
+ {"group": "Capture", "fault": "Process killed at each step of sealing", "response": "Every acknowledged record is recovered once, in order", "tests": ["test_rawlog::test_kill_at_every_step_of_background_sealing_loses_nothing"]},
+ {"group": "Capture", "fault": "Damage in the middle of an unsealed segment", "response": "Records before it are sealed; the original file is kept and listed", "tests": ["test_rawlog::test_recovery_keeps_the_bytes_it_cannot_read"]},
  {"group": "Capture", "fault": "Segment cut at any byte", "response": "Exactly the complete records are kept", "tests": ["test_rawlog::test_truncation_keeps_exactly_the_complete_records"]},
  {"group": "Capture", "fault": "Any single bit of a segment flipped", "response": "Reading stops before the damage; no wrong record is returned", "tests": ["test_rawlog::test_single_bit_flip_never_yields_a_wrong_record"]},
  {"group": "Capture", "fault": "Write error leaves half a record", "response": "The half is cut off, so later records stay readable", "tests": ["test_recorder::test_half_written_record_does_not_hide_later_ones"]},
  {"group": "Capture", "fault": "Disk full or write error", "response": "Recorder stops with an error; not retried as a network fault", "tests": ["test_recorder::test_disk_write_error_is_not_mistaken_for_a_network_error", "test_recorder::test_low_disk_while_running_stops_cleanly"]},
  {"group": "Capture", "fault": "Torn last line of the manifest", "response": "The next entry is still read", "tests": ["test_recorder::test_torn_manifest_line_does_not_swallow_the_next_one"]},
  {"group": "Capture", "fault": "Connection refused, dropped or silent", "response": "Reconnects with random back-off and marks the gap in the log", "tests": ["test_recorder::test_reconnects_after_hang_up_and_marks_the_gap", "test_recorder::test_silent_connection_is_dropped_and_replaced", "test_recorder::test_refused_handshakes_are_retried"]},
+ {"group": "Capture", "fault": "Metadata that makes no sense", "response": "That market is skipped and noted; the book stream goes on", "tests": ["test_recorder::test_odd_metadata_is_noted_and_does_not_stop_the_capture"]},
  {"group": "Capture", "fault": "Second recorder on the same folder", "response": "Refused, and nothing is touched", "tests": ["test_recorder::test_second_recorder_is_refused_and_touches_nothing"]},
  {"group": "Books", "fault": "Message lost", "response": "Book invalid until the next snapshot; skipped updates counted", "tests": ["test_quality::test_lost_message_invalidates_until_the_next_snapshot"]},
  {"group": "Books", "fault": "Message lost just before a new epoch", "response": "Numbers look fine; found by the hash", "tests": ["test_quality::test_loss_hidden_by_an_epoch_switch_is_found_by_the_hash"]},
@@ -17,5 +20,6 @@
  {"group": "Store", "fault": "Build killed at each of its disk operations", "response": "Readers see whole old or whole new segments; a rerun ends in the same bytes", "tests": ["test_store::test_kill_dash_nine_at_every_step"]},
  {"group": "Store", "fault": "Any bit of an output or manifest flipped", "response": "Noticed, and repaired by the next build", "tests": ["test_store::test_any_flipped_bit_is_noticed_and_repaired"]},
  {"group": "Store", "fault": "Segment missing or listed twice", "response": "Named by the verify command; books across the hole refused", "tests": ["test_store::test_missing_and_doubled_segments_are_named", "test_dataset::test_a_missing_segment_refuses_the_book"]},
+ {"group": "Store", "fault": "Reader asks about a time when nothing was recorded", "response": "The book is refused, not carried forward", "tests": ["test_dataset::test_a_time_when_nothing_was_recorded_has_no_book"]},
  {"group": "Store", "fault": "Disk full during a build", "response": "Nothing committed; a retry completes", "tests": ["test_store::test_disk_full_is_raised_and_a_retry_completes"]}
 ]

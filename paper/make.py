@@ -32,6 +32,8 @@ NAMES = {
     "hash": "book hash",
 }
 
+REPAIRED = "repaired by the next message"
+
 macros: dict[str, str] = {}
 
 
@@ -41,7 +43,10 @@ def load(name: str) -> Any:
 
 def require(holds: bool, claim: str) -> None:
     if not holds:
-        raise SystemExit(f"the paper claims something the results do not support: {claim}")
+        raise SystemExit(
+            f"the paper says something that these results do not support: {claim}.\n"
+            "Its text describes one capture. For another one, read results/*.json instead."
+        )
 
 
 def put(name: str, value: str | int) -> None:
@@ -90,9 +95,13 @@ def quality(q: dict[str, Any]) -> None:
     put("changes", c["changes"])
     put("bookStates", c["book_states"])
     put("bestChecked", c["best_checked"])
-    put("hashChecked", c["hash_checked"])
+    put("hashRebuilt", c["hash_checked"] - c["hash_checked_on_snapshots"])
+    put("hashSnapshots", c["hash_checked_on_snapshots"])
     put("hashSearched", c["hash_matches_after_last_trade_search"])
-    put("hashBlank", c["hash_absent_both_sides_empty"])
+    put("blankBooks", q["assets_with_blank_hash"])
+    require(q["blank_hash_temperature_markets"] == q["blank_hash_markets"], "all on temperature")
+    require(q["silent_and_inactive"] == q["subscribed_without_snapshot"], "silent means inactive")
+    put("messages", q["schemas"]["price_change"])
     put("sequenceSteps", c["sequence_steps_ok"])
     put("snapshotsNumbered", c["snapshot_equals_rebuilt_book"])
     put("snapshotsFirst", c["snapshots"] - c["snapshot_equals_rebuilt_book"])
@@ -118,6 +127,7 @@ def quality(q: dict[str, Any]) -> None:
     for name, quantile in (("lagMedian", "p50"), ("lagHigh", "p99"), ("lagWorst", "max")):
         put(name, q["lag_ms"][quantile])
     put("downMedian", f"{q['book_down_ms']['p50'] / 1000:.0f}")
+    require(len(q["epoch_switches"]) == 1, "exactly one restart of the venue's numbering")
     (epoch,) = q["epoch_switches"].values()
     put("epochAssets", epoch["assets"])
     require(epoch["survived"] == epoch["assets"], "every book survived the epoch switch")
@@ -142,66 +152,100 @@ def quality(q: dict[str, Any]) -> None:
         require(c.get(name, 0) == 0, f"no {name}")
 
 
-def ever(fault: dict[str, Any], check: str) -> list[float]:
-    """Share of wrong books that a check ever notices, and its interval."""
+def ever(fault: dict[str, Any], check: str, of: str = "all") -> list[float]:
+    """Share of wrong books that a check ever notices, and its interval.
+
+    ``of`` is "all", or "lasting" for the books that the next message did not repair.
+    """
     if check == "mirror":
-        return fault["yes_against_no"]["share"]
+        return fault["yes_against_no"][f"of_{of}"]["share"]
+    if of == "all":
+        return fault["noticed_of_all"][check]["share"]
     return fault["noticed"][check]["ever"]["share"]
+
+
+# Cells that follow from what the fault is. A level that is there cannot move the best price, an error
+# of the consumer cannot change the venue's numbers, and an error in one book breaks the mirror.
+DEFINED = {
+    ("ignored removal", "sequence"): 0, ("wrong size", "sequence"): 0,
+    ("wrong size", "best price"): 0,
+    ("ignored removal", "mirror"): 1, ("wrong size", "mirror"): 1,
+}  # fmt: skip
 
 
 def detection(d: dict[str, Any]) -> None:
     put("sitesPerFault", next(iter(d["faults"].values()))["sites"])
     put("eligible", d["eligible"]["lost message"])
     put("eligibleMarkets", d["eligible_markets"])
-    put("busiestShare", percent(d["busiest_market_share"]))
+    put("eligibleEvents", d["eligible_events"])
+    for tag, share in d["messages_by_tag"].items():
+        put("tag" + "".join(word.capitalize() for word in tag.split("-")), percent(share))
     rows, ends = [], []
     for fault, f in d["faults"].items():
         key = "".join(word.capitalize() for word in fault.split())
-        put(f"wrong{key}", f["wrong_books"])
-        outcomes = f["outcomes"]
-        put(f"harmless{key}", outcomes.get("harmless", 0))
-        put(f"unchecked{key}", outcomes.get("no later message", 0))
-        row = [fault, macro_int(f["wrong_books"])]
-        for check in CHECKS:
-            share, low, high = ever(f, check)
-            text = percent(share)
-            if 0.001 < share < 0.999:
-                text += rf" {{\footnotesize [{100 * low:.1f}, {100 * high:.1f}]}}"
-            row.append(text)
-        rows.append(row)
+        put(f"damaged{key}", f["damaged"])
+        put(f"lasting{key}", f["wrong_books"])
+        put(f"markets{key}", f["markets"])
+        put(f"events{key}", f["events"])
+        put(f"unchecked{key}", f["outcomes"].get("no later message", 0))
+        put(f"nothing{key}", f["outcomes"].get("changed nothing", 0))
+        put(f"repaired{key}", f["endings"].get(REPAIRED, 0))
+
+        def cells(of: str, fault: str = fault, f: dict[str, Any] = f) -> list[str]:
+            out = []
+            for check in CHECKS:
+                share, low, high = ever(f, check, of)
+                text = percent(share)
+                if (fault, check) in DEFINED:
+                    require(share == DEFINED[fault, check], f"{fault}, {check} is by definition")
+                    text += r"\rlap{$^\dagger$}"
+                elif 0.001 < share < 0.999:
+                    text += rf" {{\scriptsize [{100 * low:.1f}, {100 * high:.1f}]}}"
+                out.append(text)
+            return out
+
+        rows.append([fault, macro_int(f["damaged"]), *cells("all")])
+        if fault.startswith("lost"):
+            rows.append([r"\quad not repaired at once", macro_int(f["wrong_books"]),
+                         *cells("lasting")])  # fmt: skip
+            fixed = f["repaired_at_once_seconds"]
+            put(f"repairedMedian{key}", f"{fixed['p50']:.2g}")
+            put(f"repairedHigh{key}", f"{fixed['p90']:.2g}")
+        else:
+            require(f["damaged"] == f["wrong_books"] == f["sites"], "checked at once")
+        for check, name in (("sequence", "seq"), ("best price", "best"), ("mirror", "mirror"),
+                            ("hash", "hash")):  # fmt: skip
+            for of in ("all", "lasting"):
+                share, low, high = ever(f, check, of)
+                put(f"{name}{of.capitalize()}{key}", percent(share))
+                put(
+                    f"{name}{of.capitalize()}Range{key}",
+                    f"{100 * low:.1f}\\% to {100 * high:.1f}\\%",
+                )
         mirror = f["yes_against_no"]
-        put(f"mirror{key}", percent(mirror["share"][0]))
         if fault.startswith("lost"):
             require(mirror["noticed"] == mirror["noticed_with_a_snapshot"],
                     "YES against NO notices a loss only when a snapshot repairs one book")  # fmt: skip
         else:
             require(mirror["noticed_at_once"] == f["wrong_books"],
                     "YES against NO notices every error in one book at once")  # fmt: skip
-        require(0 <= mirror["wrong_pairs"] - f["wrong_books"] <= 5, "nearly the same wrong books")
         best = f["noticed"]["best price"]
-        low, high = best["ever"]["share"][1:]
-        put(f"bestRange{key}", f"{100 * low:.1f}\\% to {100 * high:.1f}\\%")
-        put(f"best{key}", percent(best["ever"]["share"][0]))
         put(f"bestFirst{key}", percent(best["1"]["share"][0]))
         put(f"bestEqual{key}", percent(best["ever"]["markets_equal"][0]))
         unseen = f["unnoticed_by_best_price_wrong_seconds"]
         put(f"unseenMedian{key}", f"{unseen['p50']:.0f}")
-        put(f"unseenHigh{key}", f"{unseen['p90']:.0f}")
-        wrong = f["wrong_books"]
-        ends.append([fault] + [percent(outcomes.get(k, 0) / wrong) for k in (
-            "noticed", "overwritten", "replaced by a snapshot", "time over")]
-            + [f"{unseen['p50']:.0f}", f"{unseen['p90']:.0f}"])  # fmt: skip
+        shown = ("noticed", REPAIRED, "overwritten", "replaced by a snapshot", "time over")
+        require(sum(f["endings"].get(k, 0) for k in shown) == f["damaged"], "every ending is shown")
+        ends.append([fault, *(percent(f["endings"].get(k, 0) / f["damaged"]) for k in shown),
+                     f"{unseen['p50']:.0f}", f"{unseen['p90']:.0f}"])  # fmt: skip
         require(f["noticed"]["hash"]["1"]["share"] == f["noticed"]["hash"]["ever"]["share"],
                 "the hash notices at the first message or not at all")  # fmt: skip
-    missed = [f["missed_by_hash"] for f in d["faults"].values()]
-    put("hashMissed", sum(m["n"] for m in missed))
-    require(all(m["n"] == m["blank_hash"] == m["noticed_by_best_price"] for m in missed),
+    missed = {fault: f["missed_by_hash"] for fault, f in d["faults"].items()}
+    require(all(m["n"] == m["blank_hash"] == m["noticed_by_best_price"] for m in missed.values()),
             "the hash misses only where it is blank, and the best price sees those")  # fmt: skip
-    put("wrongTotal", sum(f["wrong_books"] for f in d["faults"].values()))
-    for fault in ("ignored removal", "wrong size"):
-        require(d["faults"][fault]["noticed"]["sequence"]["ever"]["share"][0] == 0, "blind")
-    require(d["faults"]["wrong size"]["noticed"]["best price"]["ever"]["share"][0] == 0,
-            "the best price never shows a wrong size")  # fmt: skip
+    require(all(m["n"] == 0 for fault, m in missed.items() if fault != "ignored removal"),
+            "only leftover levels are missed")  # fmt: skip
+    put("hashMissed", missed["ignored removal"]["n"])
     table("detection", rows)
     table("endings", ends)
 
@@ -259,6 +303,9 @@ def speed(s: dict[str, Any]) -> None:
         ratio = mid("book reference", part, "mean_ns") / mid("book fast", part, "mean_ns")
         put(f"{part}Speedup", f"{ratio:.1f}")
     put("hashFast", f"{mid('book fast', 'hash', 'mean_ns') / 1000:.1f}")
+    put("hashQuick", f"{mid('book quick', 'hash', 'mean_ns') / 1000:.1f}")
+    ratio = mid("book quick", "hash", "mean_ns") / mid("book fast", "hash", "mean_ns")
+    put("hashSpeedupQuick", f"{ratio:.1f}")
 
     def both(job: str, get: Any, digits: int) -> list[str]:
         return [spread([get(r) for r in runs[f"{job} {engine}"]], digits)
@@ -300,6 +347,7 @@ def tests(t: dict[str, Any], mutations: list[dict[str, Any]]) -> None:
     table("failures", rows)
     caught = [m for m in mutations if m["caught"]]
     put("mutations", len(mutations))
+    put("mutationsFirst", 21)  # history, not a result: the errors planted in the very first run
     put("mutationsCaught", len(caught))
     require(len(caught) == len(mutations), "every mutation is caught")
     # Breakable after an underscore, or the long names run out of the column.
@@ -312,22 +360,26 @@ def readme() -> None:
     """The same numbers as in the paper, between two markers."""
     m = {k: v.replace("{,}", ",").replace("\\", "") for k, v in macros.items()}
     text = f"""
-**Answer.** In {m["captureMinutes"]} minutes of live data, all {m["bestChecked"]} rebuilt book states had \
-the venue's best bid and ask, and all {m["hashChecked"]} with a venue hash matched it at full depth. \
-That would be weak evidence if the checks could not see errors, so this project also damages books on \
-purpose and counts what each check notices:
+**Answer.** In {m["captureMinutes"]} minutes of live data, every rebuilt book had the venue's best bid and \
+ask ({m["bestChecked"]} checks) and the venue's hash of all its levels ({m["hashRebuilt"]} checks). These are two \
+books per message, each the mirror image of the other, in {m["messages"]} messages. That would be weak \
+evidence if the checks could not see errors, so this project also damages books on purpose and counts \
+what each check notices. After **one lost message**, of {m["damagedLostMessage"]} wrong books:
 
-- Comparing the **best bid and ask** ever notices {m["bestLostMessage"]} of the books that are wrong after one \
-lost message (95% interval {m["bestRangeLostMessage"]}). It can never notice a wrong size.
-- Comparing the **YES book with the NO book** notices {m["mirrorLostMessage"]}: the venue sends both outcomes in one \
-message, so a loss damages both alike. It does notice every error made in one book only.
-- **Sequence numbers** notice nearly every lost message, but no error made by the consumer, and \
-nothing across a restart of the venue's numbering.
-- The venue's **hash of the whole book** notices all but {m["hashMissed"]} of {m["wrongTotal"]} wrong books, \
-at the first message.
+- Comparing the **best bid and ask** ever notices {m["bestAllLostMessage"]} (95% interval {m["bestAllRangeLostMessage"]}).
+- Comparing the **YES book with the NO book** notices {m["mirrorAllLostMessage"]}: the venue sends both \
+outcomes in one message, so a loss damages both alike.
+- The venue's **hash of the whole book** notices {m["hashAllLostMessage"]}. Nearly all the others were repaired by \
+the next message before any hash could show them, after a median of {m["repairedMedianLostMessage"]} seconds.
+- **Sequence numbers** notice {m["seqAllLostMessage"]}, but they cannot see an error that the consumer makes, and \
+they prove nothing across a restart of the venue's numbering.
 
-A C++ book and hash make the whole check {m["checkerSpeedup"]} times faster than the Python reference \
-(about {m["rateFast"]} level changes per second on an {m["cpu"]}), with identical reports. \
+For errors made by the consumer it is the other way round: the hash notices nearly all of them at once, the \
+best prices {m["bestAllIgnoredRemoval"]} of the levels that should have been removed, and never a wrong size. \
+So use the sequence numbers *and* the hash.
+
+With a C++ book the whole check runs {m["checkerSpeedup"]} times faster than with the plain Python reference it is \
+tested against, at about {m["rateFast"]} level changes per second on an {m["cpu"]}, and writes an identical report. \
 {m["testCases"]} tests; {m["mutationsCaught"]} of {m["mutations"]} errors planted in the code are caught.
 """
     path = ROOT / "README.md"
@@ -364,11 +416,17 @@ def figure_detection(d: dict[str, Any]) -> None:
         for row, fault in enumerate(faults):
             share, low, high = ever(d["faults"][fault], check)
             axis.barh(row, 100 * share, height=0.5, color=color)
-            inside = share > 0.9
+            inside = share > 0.5
             if 0.001 < share < 0.999:
                 axis.plot([100 * low, 100 * high], [row, row], color=INK, lw=1)
             label = percent(share).replace("\\", "")
-            x = 97 if inside else 100 * high + 3
+            x = (
+                min(97, 100 * low - 3)
+                if inside and share < 0.999
+                else 97
+                if inside
+                else 100 * high + 3
+            )
             axis.text(x, row, label, va="center", ha="right" if inside else "left",
                       color="white" if inside and color == BLUE else INK, fontsize=8)  # fmt: skip
         axis.set_xlim(0, 100)

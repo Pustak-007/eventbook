@@ -16,6 +16,7 @@
   "feed_quiet": 1,
   "hash_absent_both_sides_empty": 152,
   "hash_checked": 1963468,
+  "hash_checked_on_snapshots": 3716,
   "hash_matches": 1963468,
   "hash_matches_after_last_trade_search": 1616,
   "identical_trades": 26,
@@ -58,6 +59,7 @@
  "quarantined": {},
  "subscribed_assets": 1264,
  "subscribed_without_snapshot": 298,
+ "assets_with_blank_hash": 76,
  "epoch_switches": {
   "51493a95-e015-4a73-9ef8-566a30d75b2a": {
    "first_wall_ns": 1797520522971137000,
@@ -119,6 +121,8 @@
   "kalshi_book_vs_listing_differs": 20,
   "trade_level_differs": 20
  },
- "unlisted_segments": [],
- "longest_quiet_s": 48.722
+ "longest_quiet_s": 48.722,
+ "silent_and_inactive": 298,
+ "blank_hash_markets": 38,
+ "blank_hash_temperature_markets": 38
 }

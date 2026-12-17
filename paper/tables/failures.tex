@@ -1,10 +1,13 @@
 Capture & Process killed at a random moment & Every record acknowledged before the kill is recovered \\
+ & Process killed at each step of sealing & Every acknowledged record is recovered once, in order \\
+ & Damage in the middle of an unsealed segment & Records before it are sealed; the original file is kept and listed \\
  & Segment cut at any byte & Exactly the complete records are kept \\
  & Any single bit of a segment flipped & Reading stops before the damage; no wrong record is returned \\
  & Write error leaves half a record & The half is cut off, so later records stay readable \\
  & Disk full or write error & Recorder stops with an error; not retried as a network fault \\
  & Torn last line of the manifest & The next entry is still read \\
  & Connection refused, dropped or silent & Reconnects with random back-off and marks the gap in the log \\
+ & Metadata that makes no sense & That market is skipped and noted; the book stream goes on \\
  & Second recorder on the same folder & Refused, and nothing is touched \\
 Books & Message lost & Book invalid until the next snapshot; skipped updates counted \\
  & Message lost just before a new epoch & Numbers look fine; found by the hash \\
@@ -16,4 +19,5 @@ Books & Message lost & Book invalid until the next snapshot; skipped updates cou
 Store & Build killed at each of its disk operations & Readers see whole old or whole new segments; a rerun ends in the same bytes \\
  & Any bit of an output or manifest flipped & Noticed, and repaired by the next build \\
  & Segment missing or listed twice & Named by the verify command; books across the hole refused \\
+ & Reader asks about a time when nothing was recorded & The book is refused, not carried forward \\
  & Disk full during a build & Nothing committed; a retry completes \\

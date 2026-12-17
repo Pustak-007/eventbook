@@ -35,14 +35,13 @@ Studies and trading systems that use prediction-market prices usually rebuild th
 snapshot and a stream of changes. An error in that book does not announce itself: the prices still look
 like prices. This paper describes \emph{eventbook}, a recorder, checker and point-in-time store for
 Polymarket and Kalshi data, and asks which checks prove that a rebuilt book is right. On \captureMinutes{}
-minutes of live data (\changes{} level changes in \assetsWithBook{} books), every one of \bestChecked{}
-book states had the venue's best bid and ask, and every one of \hashChecked{} books with a venue hash
-matched it at full depth. The capture is short and from one evening, so this says little about how
-the feed behaves on a typical day. It does allow a controlled experiment: we damage books on purpose and watch
-the checks. After one lost message, comparing the best bid and ask ever notices only \bestLostMessage{} of the wrong
-books (95\% interval \bestRangeLostMessage), and comparing the YES book with the NO book \mirrorLostMessage. Sequence numbers notice nearly
-every loss but no error made by the consumer, and they cannot show a loss across a restart of the venue's numbering. The hash of the whole book notices all but \hashMissed{} of \wrongTotal{} wrong books,
-and the venue now calls that hash deprecated. A C++ book and hash make the full check \checkerSpeedup{} times faster than
+minutes of live data (\changes{} level changes in \assetsWithBook{} books), every rebuilt book had the venue's best bid and ask
+(\bestChecked{} checks) and reproduced the venue's hash of the whole book (\hashRebuilt{} checks). The capture is short and from one
+evening, so this says little about how the feed behaves on a typical day. It does allow a controlled experiment: we damage books on purpose and watch
+the checks. Of the books that are wrong after one lost message, comparing the best bid and ask ever notices \bestAllLostMessage{}
+(95\% interval \bestAllRangeLostMessage), comparing the YES book with the NO book \mirrorAllLostMessage, and the hash \hashAllLostMessage; the next message repairs
+nearly all of the rest before a hash can show them. Sequence numbers notice \seqAllLostMessage{} of these losses, but no error made by the consumer, where the hash notices
+nearly all. The two are needed together, and the venue now calls the hash deprecated. With a C++ book the full check runs \checkerSpeedup{} times faster than
 the Python reference, with identical reports.
 \end{abstract}
 
@@ -55,7 +54,7 @@ something happens to overwrite the error.
 
 Recent work on prediction markets depends on such books, and checks them in different ways. Shi and Zhai~\cite{shi2026} rebuild
 full-depth Polymarket books from 73 billion messages. They compare the rebuilt best quotes with the venue's after each time
-stamp and set a book aside while the two disagree. Gebele et al.~\cite{gebele2026executable} compare every entry of a YES book with the NO book of the same
+stamp and set a book aside while the two disagree; because a gap in the feed can also leave a stale quote behind, they drop arbitrage windows that rest on old quotes as well. Gebele et al.~\cite{gebele2026executable} compare every entry of a YES book with the NO book of the same
 market, to learn whether differences between them are real; they found 20 exceptions in 308 million messages. Dubach~\cite{dubach2026} works from an external archive and reports the hours missing from it. We found no study that measures how many wrong books
 such checks would let through; our search covered arXiv by keyword and was not exhaustive.
 Section~\ref{sec:detect} measures it for the first two. The question here is the step before any
@@ -81,7 +80,8 @@ websocket sends a \texttt{book} message (a snapshot) after subscription and
 \texttt{price\_change} messages afterwards. Each change gives the \emph{new total size} at one price, the best
 bid and ask, a \texttt{hash}, and a sequence number \texttt{seq} within an \texttt{epoch}. The venue's
 documentation~\cite{polymarketdocs} says that the epoch ``changes when the publisher restarts'', that a
-first snapshot can omit both fields, and that the hash is deprecated.
+first snapshot can omit both fields, and that the hash is deprecated. It tells the consumer to ask for a fresh snapshot after a gap in the numbers and also when
+they restart.
 
 \paragraph{Kalshi.} Books of the earthquake and tornado series are polled over REST about once a minute. Kalshi lists bids only, for
 both outcomes; a NO bid at price $p$ is a YES offer at $1-p$~\cite{kalshidocs}. These polls carry no
@@ -89,7 +89,8 @@ sequence number or checksum, so they can only be tested for internal sense. All 
 
 \paragraph{Sample.} The capture runs from \captureFrom{} to \captureTo{} UTC on \captureDate{}, in \segments{} sealed
 segments from \recorderRuns{} runs of the recorder: \frames{} websocket frames, \rawMB{}~MB of raw log,
-\storedMB{}~MB compressed. It covers geopolitical, natural-disaster and weather markets. This is
+\storedMB{}~MB compressed. By the topic a market was first listed under, \tagGeopolitics{} of the book messages are geopolitics, \tagNaturalDisasters{} natural disasters,
+\tagEarthquakes{} earthquakes and \tagWeather{} weather. The first run covered geopolitics only; the second, after 15 minutes, had more topics and a larger cap on the number of markets. This is
 \textbf{under two hours of one evening}. It is enough to test the software and to run the experiment of
 Section~\ref{sec:detect}; it is not enough to say how reliable the feed usually is.
 
@@ -129,7 +130,7 @@ error therefore costs a rerun, not data.}
 (Figure~\ref{fig:design}). Connections, disconnections and failed requests are records too, so a
 gap in the data is itself data. Each record has a length, a CRC-32 and its number in the segment. A full segment is compressed,
 written under a temporary name, flushed, renamed, and listed in a manifest with its SHA-256; only then is the original
-deleted. This is the end-to-end argument~\cite{saltzer1984}: the check that counts is the one made by the reader
+deleted. If recovery after a crash has to cut a damaged tail, the original file is kept beside the sealed one. This is the end-to-end argument~\cite{saltzer1984}: the check that counts is the one made by the reader
 over the whole path, not the ones made by each layer below.
 
 \paragraph{What survives a crash.} Two cases differ. If the \emph{process} dies, the kernel still holds every completed
@@ -152,7 +153,7 @@ the manifest into place is the commit. Building twice gives the same bytes. Read
 time $T$, through DuckDB~\cite{raasveldt2019}, and see only what had been \emph{received} by $T$. Outcomes
 and changed metadata are invisible before they were observed, which removes one common source of
 look-ahead. A read for a book at $T$ is refused, not guessed, if a connection was lost, a segment is missing or a sequence
-number is skipped since the last snapshot, or if nothing was being recorded at $T$.
+number is skipped since the last snapshot, or if nothing was being recorded at $T$. Where the venue restarted its numbers it is refused as well, unless the caller insists.
 
 \paragraph{A bounded price needs no tree.} Prices lie strictly between 0 and 1 on a known grid. Each side of the fast
 book is an array with one slot per 0.001 and a bitset of the occupied slots with a summary level above
@@ -176,7 +177,8 @@ the rebuilt best bid and ask with the venue's, and the hash of the rebuilt book 
 Check & Cases & Failed \\
 \midrule
 Best bid and ask equal the venue's & \bestChecked & 0 \\
-Whole book reproduces the venue's hash & \hashChecked & 0 \\
+Rebuilt book reproduces the venue's hash & \hashRebuilt & 0 \\
+Snapshot reproduces its own hash & \hashSnapshots & 0 \\
 Numbered snapshot equals the rebuilt book & \snapshotsNumbered & 0 \\
 Sequence number is one more than the last & \sequenceSteps & 0 \\
 YES book mirrors NO book, best prices & \mirrorChecked & 0 \\
@@ -187,9 +189,10 @@ Crossed books, unknown message types, messages not parsed & \frames{} frames & 0
 \end{tabularx}
 \end{table}
 
-Table~\ref{tab:quality} gives the result: the rebuilt books never contradicted the venue's own values. The \tradeLevelsOff{} trade
-cases lost up to \tradeWorst{} shares more or less than was traded. Their cause is not established. A further \hashBlank{}
-books had a blank hash. Each had just been emptied, in a market on that day's temperature in a city whose day was over. We take this to be resolution; the capture does not record it directly.
+Table~\ref{tab:quality} gives the result: the rebuilt books never contradicted the venue's own values. The counts are large but not independent: every one of the
+\messages{} messages gives one check for YES and one for NO, whose books mirror each other. The \tradeLevelsOff{} trade
+cases lost up to \tradeWorst{} shares more or less than was traded. Their cause is not established. In \blankBooks{} further
+books the hash was blank. Each had just been emptied, in a market on that day's temperature in a city whose day was over. We take this to be resolution; the capture does not record it directly.
 
 \paragraph{How the hash is checked.} The hash is a SHA-1~\cite{fips180} of the venue's JSON text of the whole book. The field order
 is in the venue's open-source client~\cite{pyclob}; one version of the format adds a field, which was found by trial. One input, the last trade
@@ -199,7 +202,7 @@ is no longer safe against a deliberate forger~\cite{stevens2017}, which does not
 
 \paragraph{A silence and a restart.} Once, the venue sent nothing for \quietSeconds{} seconds, while it still answered our pings. Then
 \epochAssets{} assets continued under a new epoch with numbers starting again at 1 and no new snapshot. By the venue's documentation this
-is a publisher restart. Sequence numbers cannot show whether anything was lost across it. The hashes did: all \epochAssets{} books
+is a publisher restart, after which a consumer should ask for new snapshots. The recorder did not, so this was a chance to see what a consumer would have missed. Sequence numbers cannot show whether anything was lost across it. The hashes did: all \epochAssets{} books
 were still right. The same holds for first snapshots, which carry no number. In total \joins{} joins (\joinsFirst{} first snapshots, \joinsEpoch{}
 epoch changes) were confirmed by the next hash and by nothing else.
 
@@ -210,7 +213,7 @@ one asset, and each repeats the best bid and ask \emph{after the whole message}.
 \midMessage{} earlier changes (\midMessageShare) look like errors. Read per message, none does. The documentation
 says this for the hash but not for the prices.
 \item \textbf{A blank hash is not a wrong hash.} The first version of the checker reported emptied books as mismatches. The
-error was ours.
+error was ours; the documentation says to skip an empty hash.
 \item \textbf{Equal trades are not duplicates.} \identicalTrades{} trade messages repeat an earlier one exactly: same asset, side, price, size and millisecond. The
 venue sends no distinguishing identifier here. Removing them as duplicates would delete real fills: of \equalLevels{} levels hit by equal trades, \equalLevelsExact{} lost
 exactly the sum of all fills, and the rest differ from it by no more than the traces mentioned above.
@@ -226,8 +229,9 @@ percentile of \lagHigh{}~ms and a maximum of \lagWorst{}~ms. It includes the unm
 
 Finding no error is weak evidence if the checks could not have seen one. So we make errors.
 
-\paragraph{Method.} The rule was written and committed before the code (\texttt{docs/detection-rule.md}). It was run three times, unchanged, as the capture grew. The last run is reported; that file lists the earlier ones.
-The comparison of YES with NO was added after these runs, again with its rule and our expectation committed first, and run once. The checker replays the capture; its
+\paragraph{Method.} The rule, in \path{docs/detection-rule.md}, was committed before the code and before the first run. It was run three times, unchanged, as the capture grew. The last run is reported; that file lists the earlier ones.
+The comparison of YES with NO was added after these runs, again with its rule and our expectation committed first. A review then found that the rule left out
+some wrong books and described them badly; both counts are given below, and that file says what was corrected after the results were known. The checker replays the capture; its
 books, confirmed by the hash, are the truth. At a sampled message a copy of one book gets one fault, then receives every later
 message as a consumer would. After each message we ask what each check would have said. Observation ends when the best-price check notices, when a later message happens to
 overwrite the error, when the venue sends a new snapshot, or after ten minutes. There are four faults:
@@ -238,27 +242,30 @@ overwrite the error, when the venue sends a new snapshot, or after ten minutes. 
 \item \emph{wrong size}: one level is stored one share too large.
 \end{itemize}
 The first two are faults of transport, the last two of the consumer's own code. Each is injected at \sitesPerFault{} places drawn at random from
-\eligible{} eligible messages in \eligibleMarkets{} markets (fewer eligible for the last two faults). Losses whose effect was already undone
-at the first check are left out (\harmlessLostMessage{} single messages, \harmlessLostMinute{} minutes), and so are the few after which no further message
-arrived in time to check anything (\uncheckedLostMessage{} and \uncheckedLostMinute). Errors in one market are alike, so the 95\%
-intervals resample markets, not messages~\cite{field2007}.
+\eligible{} eligible messages in \eligibleMarkets{} markets (fewer eligible for the last two faults). Markets of one event move together, so the 95\%
+intervals resample the \eligibleEvents{} events, not messages~\cite{field2007}.
+
+A check of the state of a book can only run when a message arrives, and that message may itself repair the damage. This happened after \repairedLostMessage{} of the
+lost messages and \repairedLostMinute{} of the lost minutes. The book had then been wrong for a median of \repairedMedianLostMessage{} seconds (90th percentile \repairedHighLostMessage) after a lost message. We report
+shares of \emph{all} wrong books, and beside them shares of those \emph{still wrong when the next message arrived}, which is the measure in the original rule.
 
 \begin{figure}[t]
 \centering
 \includegraphics[width=\textwidth]{figures/detection.pdf}
-\caption{Share of wrong books that each check ever notices, by fault. Black lines are 95\% intervals from resampling markets.}
+\caption{Share of all wrong books that each check ever notices, by fault. Black lines are 95\% intervals from resampling events.}
 \label{fig:detection}
 \end{figure}
 
 \begin{table}[t]
 \centering
-\caption{Share of wrong books noticed before the observation ended. Brackets: 95\% intervals.}
+\caption{Share of wrong books noticed before the observation ended. ``Not repaired at once'': still wrong when the next message arrived. Brackets: 95\% intervals. $\dagger$: follows from the definition of the fault, so it is not a finding.}
 \label{tab:detection}
 \small
-\setlength{\tabcolsep}{4.5pt}
+\setlength{\tabcolsep}{3.5pt}
 \begin{tabular}{@{}lrrrrr@{}}
 \toprule
-Fault & Wrong books & Sequence numbers & Best bid and ask & YES against NO & Book hash \\
+& Wrong & Sequence & Best bid & YES against & Book \\
+Fault & books & numbers & and ask & NO & hash \\
 \midrule
 \rows{detection}
 \bottomrule
@@ -266,33 +273,35 @@ Fault & Wrong books & Sequence numbers & Best bid and ask & YES against NO & Boo
 \end{table}
 
 \paragraph{Best prices see little.} Figure~\ref{fig:detection} and Table~\ref{tab:detection} show the result. Agreement of the best bid and ask is the natural
-test, the venue supplies the values, and it is the check used in the largest study we know~\cite{shi2026}. After a lost message it ever notices \bestLostMessage{} of the wrong books
-(\bestEqualLostMessage{} if every market counts equally), and even after a lost minute only \bestLostMinute. Most changes are away from the best price, so most errors
-are too. Waiting helps little (Figure~\ref{fig:curve}): for a lost message the share rises from \bestFirstLostMessage{} at the first
-message to \bestLostMessage, and for an ignored removal from \bestFirstIgnoredRemoval{} to \bestIgnoredRemoval. A wrong size it cannot find at all, by construction: the level is there in both books. A study that
+test, the venue supplies the values, and it is the check used in the largest study we know~\cite{shi2026}. After a lost message it ever notices \bestAllLostMessage{} of the wrong books, and even after a lost minute only \bestAllLostMinute.
+Busy markets weigh more here; averaged over the \marketsLostMessage{} sampled markets with a book still wrong at the next message, the share for a lost message is \bestEqualLostMessage{} instead of \bestLastingLostMessage. Most changes are away from the best price, so most errors
+are too. Waiting helps little (Figure~\ref{fig:curve}, for books still wrong at the next message): for a lost message the share rises from \bestFirstLostMessage{} at the first
+message to \bestLastingLostMessage, and for an ignored removal from \bestFirstIgnoredRemoval{} to \bestLastingIgnoredRemoval. A wrong size it cannot find at all, by construction: the level is there in both books. A study that
 uses only best prices may accept this. A study that walks the book to compute the cost of a
 larger trade should know how often its books were proved at depth. This does not show that any published result is wrong: how often messages are lost
-in other captures is unknown, and here none was.
+in other captures is unknown, here none was, and the screen for old quotes in \cite{shi2026} removes part of what such errors would cause.
 
 \begin{figure}[t]
 \centering
 \includegraphics[width=0.78\textwidth]{figures/curve.pdf}
-\caption{Share of wrong books noticed by comparing the best bid and ask, against the number of
+\caption{Share of the books still wrong at the next message that are noticed by comparing the best bid and ask, against the number of
 messages received since the fault. The curves flatten early: an error that is not seen soon is usually never seen.}
 \label{fig:curve}
 \end{figure}
 
-\paragraph{Sequence numbers see losses only.} They notice a gap at the next message. The exceptions are losses straight after an unnumbered
+\paragraph{Sequence numbers see losses, and only losses.} They notice a gap at the next message, even when that message repairs the book. So they are the best check against loss,
+at \seqAllLostMessage{} of lost messages. The exceptions are losses straight after an unnumbered
 snapshot, or across an epoch change. (The new numbers began at 1 here. A consumer that relies on that, which the documentation does not promise, could also
 notice a missing start of an epoch, but not a missing end.) They say nothing about a consumer that receives every message and handles one wrongly.
 
-\paragraph{The hash sees nearly everything.} It noticed all but \hashMissed{} of \wrongTotal{} wrong books, always at the first message. What it missed
-came with no hash at all: the true book had just been emptied, as above, and the venue sent a blank hash. There the best-price check noticed the error. We had
-predicted that the hash would miss nothing, and that was wrong; the two checks are needed together.
+\paragraph{The hash sees every state, not every loss.} Any difference between two books changes the hash, so it can only miss a wrong book for which there is no hash to compare. That happens
+in two ways. The next message repaired the book first, or in a few cases none came in time: this leaves the hash \hashAllLostMessage{} of the lost messages and \hashAllLostMinute{} of the lost minutes. Or the venue sent a blank hash, because the true book had just been emptied, as
+above: \hashMissed{} of \damagedIgnoredRemoval{} ignored removals, where the best-price check did notice the error. We had predicted that the hash would miss nothing, and that was wrong. Whatever it noticed, it noticed
+at the first message.
 
 \paragraph{Comparing YES with NO sees the other half.} In this feed each of the \mirrorChecked{} \texttt{price\_change} messages carried the
-changes of both outcomes. Losing one damages both books in mirrored ways, and they still agree. The comparison noticed \mirrorLostMessage{} of the lost
-messages and \mirrorLostMinute{} of the lost minutes, and in every one of these cases it was because a snapshot had replaced one of the two
+changes of both outcomes. Losing one damages both books in mirrored ways, and they still agree. The comparison noticed \mirrorAllLostMessage{} of the lost
+messages and \mirrorAllLostMinute{} of the lost minutes, and in every one of these cases it was because a snapshot had replaced one of the two
 books and not yet the other. An error in one book only it always noticed at once. That part is almost true by definition, and an error made alike in both books, the
 likely form of a bug in shared code, would stay invisible. So agreement between YES and NO is a good test of the venue's
 consistency, which is what Gebele et al.~\cite{gebele2026executable} used it for, but it is weak evidence that nothing was lost.
@@ -302,10 +311,11 @@ consistency, which is what Gebele et al.~\cite{gebele2026executable} used it for
 \caption{How the observation ended, seen from the best-price check, and how long the error lasted where that check never noticed it. Times are cut off at 600 seconds.}
 \label{tab:endings}
 \small
-\begin{tabular}{@{}lrrrrrr@{}}
+\setlength{\tabcolsep}{5pt}
+\begin{tabular}{@{}lrrrrrrr@{}}
 \toprule
-& & overwritten by a & replaced by & still wrong & \multicolumn{2}{c}{seconds wrong} \\
-Fault & noticed & later message & a snapshot & after 10 min & p50 & p90 \\
+& & \multicolumn{2}{c}{repaired by the} & replaced by & still wrong & \multicolumn{2}{c}{seconds wrong} \\
+Fault & noticed & next message & a later one & a snapshot & after 10 min & p50 & p90 \\
 \midrule
 \rows{endings}
 \bottomrule
@@ -323,6 +333,7 @@ the last state, or an occasional snapshot, proves little about the states in bet
 The software has \testCases{} test cases in \testFunctions{} functions. Many are properties checked on random input~\cite{claessen2000,maciver2019}.
 The fast book and the fast hash are tested against slow, obvious Python versions on the same input~\cite{mckeeman1998}, and the whole checker must give the same report, byte for byte, with
 either engine. The model venue used in tests computes its hashes with code of its own, so that a shared mistake cannot hide.
+The raw log is also killed at every step that changes the disk while it seals segments in the background, and the store at every step of a build.
 Table~\ref{tab:failures} lists the faults that are injected and what must happen. The generator of this paper refuses to run unless each named test passed.
 
 \begin{table}[p]
@@ -346,9 +357,9 @@ that readers saw whole old files or whole new files. But old and new files had t
 as well. This was found by breaking the code on purpose. The test now uses an old version whose output differs.
 
 That led to a routine version of the same idea, mutation testing~\cite{demillo1978}: a script applies \mutations{} chosen errors to
-a copy of the code, one at a time, and runs the tests. In its first run one error survived: writing store files in place again. File names
+a copy of the code, one at a time, and runs the tests. In its first run, with \mutationsFirst{} errors, one survived: writing store files in place again. File names
 contain the code version, which hides that error in every case but one, the repair of a damaged segment. A test for that case was added, and the tests now catch
-\mutationsCaught{} of \mutations{} (Table~\ref{tab:mutations}). One of them, in the padding of the hash, was caught because the test process crashed. The errors were chosen by hand and the tests were improved after seeing the result, so the score shows that these checks are
+\mutationsCaught{} of \mutations{} (Table~\ref{tab:mutations}). The errors were chosen by hand and the tests were improved after seeing the result, so the score shows that these checks are
 alive. It is not an estimate of the share of unknown errors that would be caught.
 
 \begin{table}[p]
@@ -376,7 +387,7 @@ segment (\bookMessages{} messages); checker figures are for the first \speedSegm
 \small
 \begin{tabular}{@{}llrr@{}}
 \toprule
-& & Python reference & C++ book and hash \\
+& & Python reference & with C++ book \\
 \midrule
 \rows{speed}
 \bottomrule
@@ -387,9 +398,9 @@ Checking a hash after every message means writing out and hashing a whole book, 
 end of the first segment, each time. In Python that dominates everything. Table~\ref{tab:speed} compares the two engines on an \cpu{} with \memoryGB{}~GB of
 memory (Python~\python{}, \compiler{}). The recorder was running on the same machine during the test.
 
-The Python version is written to be obviously right, not fast: it looks at every level to find the best price. So the ratios say what checking costs here, not
-how fast Python could be made. In C++ the hash is \hashSpeedup{} times faster and the update with both best prices \updateSpeedup{} times. Both figures include the cost of calling
-C++ from Python, which is much of the update time. The whole check is \checkerSpeedup{} times faster, at about \rateFast{} changes per second, because the
+The Python version is written to be obviously right, not fast, so it is an easy rival. Writing the same text in Python with speed in mind takes \hashQuick{} microseconds per book, and the C++ version, at
+\hashFast, is \hashSpeedupQuick{} times faster than that. Against the reference the hash is \hashSpeedup{} times faster and the update with both best prices \updateSpeedup{} times. Both figures include the cost of calling
+C++ from Python, which is much of the update time. SHA-1 itself comes from Python's standard library in both; a hand-written one in C++ was slower and was removed. The whole check is \checkerSpeedup{} times faster, at about \rateFast{} changes per second, because the
 remaining time is elsewhere: reading JSON and building typed events in Python takes \parseSeconds{} of \checkerSeconds{}
 seconds. That is the next thing to improve, not the book. In these runs both engines checked
 \speedHashes{} hashes each time, all of which matched, and all reports were identical. The benchmark stops if they are not.
@@ -408,12 +419,12 @@ where activity falls in the book and will differ in other markets and on other d
 venue's published book. It cannot show that the venue published every order, or that a quoted size could have been
 traded on arrival.
 \item \textbf{The proof may not last.} The hash is deprecated. Without it, a rebuilt book can still be checked for lost
-messages inside one epoch, but errors in the consumer's code would show only through the best prices or the next
-numbered snapshot. Comparing with numbered snapshots, which this feed sent \snapshotsNumbered{} times here, is the natural replacement.
+messages inside one epoch, but errors in the consumer's code would show only through the best prices, the next
+numbered snapshot, or, if they hit one outcome only, the comparison of YES with NO. Comparing with numbered snapshots, which this feed sent \snapshotsNumbered{} times here, is the natural replacement.
 \item \textbf{The store does not carry the proof.} It knows the sequence numbers but not the hashes. Reads
 report how many unnumbered joins a book depends on.
 \item \textbf{Clock.} The local clock's offset is not measured, so delays are indicative only.
-\item \textbf{Coverage.} New markets are found every 30 minutes, so the first minutes of a new market can be missing. Resolved outcomes are not yet recorded.
+\item \textbf{Coverage.} New markets are found every 30 minutes, so the first minutes of a new market can be missing. This capture has no resolved outcomes; the recorder has since learned to fetch them.
 \item \textbf{Not tested.} Power loss; a venue message of type \texttt{tick\_size\_change}, which the parser handles as documented but which never arrived.
 \item \textbf{Kalshi.} Polled books have no checksum. \kalshiDiffers{} of \kalshiBooks{} had best prices that differed from a listing fetched some seconds before. This is
 expected of two polls at different times, but was not proven case by case.
@@ -423,11 +434,11 @@ expected of two polls at different times, but was not proven case by case.
 
 The rebuilt books in this capture were right at every state that could be checked. The more useful result is how
 little the usual check would have shown if they had not been. Matching best prices, or a YES book that mirrors its NO book, is weak evidence that no message was lost, and the absence of sequence gaps
-says nothing about the consumer's own code. Full-depth comparison after every message finds both, costs about \hashFast{} microseconds per message in C++, and
+says nothing about the consumer's own code. Sequence numbers and a full-depth comparison after every message cover each other's gaps. The comparison costs about \hashFast{} microseconds per book here, and
 should be run as long as the venue still supplies what it needs.
 
 \paragraph{Reproducibility.} \texttt{bench/reproduce.py} regenerates every result from a raw capture, \texttt{bench/mutations.py} repeats the mutation runs, and
-\texttt{paper/make.py} writes every number, table and data figure in this paper from those results. Statements about the capture such as ``all'' and ``none'' are tested there: if one stops being true, the script fails.
+\texttt{paper/make.py} writes every number, table and data figure in this paper from those results. Statements about the capture such as ``all'' and ``none'' are tested there: if one stops being true, the script fails. It therefore works for this capture only; the other two work for any.
 
 \bibliographystyle{plainnat}
 \bibliography{references}
