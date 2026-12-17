@@ -1,0 +1,39 @@
+name: ci
+on:
+  push:
+  pull_request:
+
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      # Builds the C++ module: gcc on Linux, Apple clang on macOS.
+      - run: pip install ".[dev,bench]"
+      - run: ruff check . && ruff format --check .
+      - run: mypy
+      - run: pytest -q
+      - name: Synthetic capture from end to end
+        run: |
+          python examples/demo.py demo
+          eventbook build demo demo-store
+          eventbook verify demo demo-store
+      - name: Paper numbers still follow from the stored results
+        run: |
+          python paper/make.py
+          git diff --exit-code paper/results.tex paper/tables
+
+  sanitizers:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: cmake -S . -B build/fuzz
+      - run: cmake --build build/fuzz
+      - run: ctest --test-dir build/fuzz --output-on-failure

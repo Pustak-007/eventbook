@@ -17,3 +17,5 @@ paper/*.blg
 paper/*.fls
 paper/*.fdb_latexmk
 .DS_Store
+demo/
+demo-store/
