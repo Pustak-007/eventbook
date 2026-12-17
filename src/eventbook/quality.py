@@ -65,7 +65,8 @@ class Asset:
     switched: bool = False  # the epoch changed and no hash has confirmed the book since
     needs_hash: bool = False
     trades: list[Trade] = field(default_factory=list)  # announced, book change not seen yet
-    # (side, price) -> [size before the message, total traded], while such a message is applied
+    # While a message that trades announced is applied: (side, price) -> [size before it, total
+    # traded, how many of the trades equal an earlier one]
     hit: dict[tuple[str, int], list[int]] = field(default_factory=dict)
 
 
@@ -395,19 +396,28 @@ class Checker:
 
     def _trades_reach_book(self, asset: Asset, venue_ms: int) -> None:
         """Called before the first change of a message: remember what the levels held until now."""
+        seen: set[tuple[str, int, int]] = set()
         for trade in asset.trades:
             if trade.venue_ms != venue_ms:
                 self._anomaly("trade_without_book_change", asset=trade.asset, price=trade.price)
                 continue
             side = ASK if trade.side == BID else BID  # a buyer takes offers
             before = asset.book.size_at(side, trade.price)
-            asset.hit.setdefault((side, trade.price), [before, 0])[1] += trade.size
+            hit = asset.hit.setdefault((side, trade.price), [before, 0, 0])
+            hit[1] += trade.size
+            fill = (side, trade.price, trade.size)
+            hit[2] += fill in seen
+            seen.add(fill)
         asset.trades.clear()
 
     def _check_trades(self, asset: Asset, name: str) -> None:
-        for (side, price), (before, traded) in asset.hit.items():
+        for (side, price), (before, traded, equal) in asset.hit.items():
             self.counts["trade_levels_checked"] += 1
             removed = before - asset.book.size_at(side, price)
+            if equal:
+                # Would fail if the equal trades were one message sent twice.
+                self.counts["equal_trade_levels_checked"] += 1
+                self.counts["equal_trade_levels_exact"] += removed == traded
             if removed == traded:
                 self.counts["trade_levels_exact"] += 1
             else:

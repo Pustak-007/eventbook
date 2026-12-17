@@ -46,6 +46,15 @@ made by the consumer. A wrong size can never move the best price unless the leve
 best-price check should miss nearly all of them. How often it misses the other faults is not known.
 
 ## After the first run
-No change to the rule. One expectation was wrong: the hash did not notice everything. When a market
-resolves the venue empties the book and sends a blank hash, so a level wrongly left in such a book is
-seen by the best-price check only.
+The rule was run on the first 8, 9 and 13 segments of the same capture, as it grew. It did not change,
+and the paper reports the last run. Share of wrong books that the best-price check ever noticed:
+
+| Segments | lost message | lost minute | ignored removal | wrong size |
+|---|---|---|---|---|
+| 8 | 7.4% | 18.5% | 13.5% | 0% |
+| 9 | 7.0% | 18.2% | 13.8% | 0% |
+| 13 (reported) | 7.9% | 18.7% | 14.0% | 0% |
+
+One expectation was wrong: the hash did not notice everything. When the venue empties a book, apparently
+at resolution, it sends a blank hash, so a level wrongly left in such a book is seen by the best-price
+check only.

@@ -240,6 +240,7 @@ def test_level_hit_by_trades_must_lose_the_traded_size(sizes, left, exact):
     assert counts["trade_levels_checked"] == 1
     assert counts.get("trade_levels_exact", 0) == exact
     assert counts.get("trade_level_differs", 0) == 1 - exact
+    assert counts.get("equal_trade_levels_exact", 0) == (len(sizes) > 1)
     if not exact:
         assert report["trade_level_difference_micro"]["max"] == 1_000_000
 
