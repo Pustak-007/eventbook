@@ -17,6 +17,7 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
+bench = ["matplotlib>=3.9", "numpy>=2"]
 dev = ["hypothesis>=6", "mypy>=1.10", "pytest>=8", "ruff>=0.9"]
 
 [project.scripts]
