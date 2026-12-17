@@ -68,8 +68,16 @@ class Dataset:
         return PointInTime(self.store, list(self.manifests.values()), to_ns(when))
 
     def everything(self) -> PointInTime:
-        """No cut. For quality work, not for anything that claims to predict."""
-        return self.as_of(2**63 - 1)
+        """As of the last receipt. For quality work, not for anything that claims to predict."""
+        return self.as_of(max(_last_ns(manifest) for manifest in self.manifests.values()))
+
+
+def _first_ns(manifest: SegmentManifest) -> int:
+    return min((output.first_received_ns for output in manifest.outputs), default=2**63 - 1)
+
+
+def _last_ns(manifest: SegmentManifest) -> int:
+    return max((output.last_received_ns for output in manifest.outputs), default=0)
 
 
 class PointInTime:
@@ -105,7 +113,8 @@ class PointInTime:
         """The Polymarket book of one asset at T, or :class:`BookUnavailable`.
 
         Starts from the last snapshot and refuses to cross a restart of the recorder, a lost
-        connection, a missing segment or a hole in the sequence numbers.
+        connection, a missing segment or a hole in the sequence numbers. It also refuses a time at
+        which nothing was being recorded: the last known book would only look like the book at T.
         """
         row = self.sql(
             "SELECT run_id::VARCHAR, segment::VARCHAR, record, item, received_ns, bids, asks, "
@@ -155,14 +164,15 @@ class PointInTime:
         )
 
     def _check_continuity(self, run_id: str, segment: str) -> None:
-        visible = [
-            manifest
-            for manifest in self._manifests
-            if any(output.first_received_ns <= self.as_of_ns for output in manifest.outputs)
-        ]
+        visible = [m for m in self._manifests if _first_ns(m) <= self.as_of_ns]
         later = [manifest for manifest in visible if manifest.segment >= segment]
         if any(manifest.run_id != run_id for manifest in later):
             raise BookUnavailable("the recorder was restarted since the last snapshot")
         first = later[0].index
         if [manifest.index for manifest in later] != list(range(first, first + len(later))):
             raise BookUnavailable("a segment is missing since the last snapshot")
+        newest = visible[-1]
+        if self.as_of_ns > _last_ns(newest) and not any(
+            m.run_id == run_id and m.index == newest.index + 1 for m in self._manifests
+        ):
+            raise BookUnavailable(f"nothing was recorded between {_last_ns(newest)} and this time")

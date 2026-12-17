@@ -151,6 +151,20 @@ def test_a_missing_segment_refuses_the_book(tmp_path):
     assert "segment is missing" in refused(tmp_path)
 
 
+def test_a_time_when_nothing_was_recorded_has_no_book(tmp_path):
+    """A recorder that was killed leaves no farewell, so the books only seem to stand still."""
+    first, second = [feed(1)[1], Tape()], [feed(2)[1]]
+    end = write_capture(tmp_path / "raw", first, run_id=1)
+    last = write_capture(tmp_path / "raw", second, run_id=2, start_ns=end + 10**9)
+    data = dataset(tmp_path)
+    between_segments = 10**15 + 5 * 10**8
+    for covered in (between_segments, end, last):
+        assert data.as_of(covered).book(YES).book.best_bid() is not None
+    for unknown in (end + 1, end + 10**9 - 1, last + 1):
+        with pytest.raises(BookUnavailable, match="nothing was recorded"):
+            data.as_of(unknown).book(YES)
+
+
 def test_times():
     moment = datetime(2026, 12, 17, 15, 2, 31, 123456, UTC)
     assert to_ns(moment) == 1797519751123456000
