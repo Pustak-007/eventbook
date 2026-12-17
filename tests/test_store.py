@@ -141,8 +141,16 @@ store.build(raw, target)
 
 @pytest.mark.parametrize("rebuild", [False, True], ids=["first build", "rebuild with new code"])
 def test_kill_dash_nine_at_every_step(raw, tmp_path, monkeypatch, rebuild):
+    real_tables = store.tables
+
+    def first_rows_only(entry, records):
+        """An older parser with a bug, so that old and new files differ in content."""
+        built, schemas = real_tables(entry, records)
+        return {key: table.slice(0, 1) for key, table in built.items()}, schemas
+
     def build(target, code):
         monkeypatch.setattr(store, "code_version", lambda: code)
+        monkeypatch.setattr(store, "tables", first_rows_only if code == "old" else real_tables)
         return store.build(raw, target)
 
     clean = tmp_path / "clean"
