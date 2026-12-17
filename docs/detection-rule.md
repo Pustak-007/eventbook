@@ -58,3 +58,26 @@ and the paper reports the last run. Share of wrong books that the best-price che
 One expectation was wrong: the hash did not notice everything. When the venue empties a book, apparently
 at resolution, it sends a blank hash, so a level wrongly left in such a book is seen by the best-price
 check only.
+
+## Addition: comparing YES with NO
+Written and committed on 2026-12-18 before it was coded or run. The first version of the paper only
+argued from the message format that this comparison cannot see a lost message. This tests it.
+
+**Check.** After every websocket frame that touches a market, compare the consumer's YES book with the
+mirror image of its NO book, at every level: a YES bid at p is a NO offer at 1 - p.
+
+**Method.** The same faults at the same sampled messages as above, but with both books of the market.
+A lost message or minute is lost for both outcomes, because the venue sends both in one message. An
+ignored removal or a wrong size damages the sampled outcome's book only; the other stays right. Both
+books then receive every later change and snapshot.
+
+**End of observation.** The first of: the two books disagree (noticed); both equal the truth; 10
+minutes have passed. A snapshot replaces one outcome's book and not the other's, so it does not end the
+observation by itself. Notices that come with a snapshot are counted separately.
+
+**Reported, per fault.** Faults that changed nothing, as above; wrong pairs; the share noticed, with the
+same bootstrap over markets; how many of the notices came with a snapshot.
+
+**Expected beforehand.** No lost message or minute is noticed unless a snapshot repairs one of the two
+books first. Every error in one book only is noticed at once. An error that the consumer makes in both
+books alike would be invisible again; that follows from the definition and is not run.
