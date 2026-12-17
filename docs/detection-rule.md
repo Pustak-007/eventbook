@@ -44,3 +44,8 @@ have passed since the fault.
 it; this mostly tests the code. Sequence numbers notice every loss at the next message and no error
 made by the consumer. A wrong size can never move the best price unless the level itself matters, so the
 best-price check should miss nearly all of them. How often it misses the other faults is not known.
+
+## After the first run
+No change to the rule. One expectation was wrong: the hash did not notice everything. When a market
+resolves the venue empties the book and sends a blank hash, so a level wrongly left in such a book is
+seen by the best-price check only.
