@@ -4,9 +4,11 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import json
 import logging
 from pathlib import Path
 
+from .quality import check_directory
 from .recorder import Config, LowDisk, Recorder
 
 
@@ -16,7 +18,12 @@ def main(argv: list[str] | None = None) -> int:
     record = commands.add_parser("record", help="capture live order books into a raw log")
     record.add_argument("directory", type=Path)
     record.add_argument("--duration", type=float, help="seconds; default is until stopped")
+    quality = commands.add_parser("quality", help="replay a raw log and report every anomaly")
+    quality.add_argument("directory", type=Path)
     arguments = parser.parse_args(argv)
+    if arguments.command == "quality":
+        print(json.dumps(check_directory(arguments.directory), indent=1, ensure_ascii=False))
+        return 0
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
     logging.getLogger("httpx").setLevel(logging.WARNING)
     config = Config(arguments.directory, duration_s=arguments.duration)

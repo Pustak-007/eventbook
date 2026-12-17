@@ -318,6 +318,7 @@ def test_half_written_record_does_not_hide_later_ones(tmp_path):
     with pytest.raises(OSError):
         writer.append(Kind.FRAME, Source.POLYMARKET_WS, b"lost")
     writer._file = real
+    assert rawlog.scan(writer._path.read_bytes())[1] == writer._path.stat().st_size
     writer.append(Kind.FRAME, Source.POLYMARKET_WS, b"after")
     writer.close()
     assert [r.payload for r in rawlog.iter_records(tmp_path)] == [b"before", b"after"]

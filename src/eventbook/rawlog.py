@@ -271,11 +271,17 @@ def load_segment(path: Path, expected: SealedSegment | None = None) -> bytes:
     return raw
 
 
-def iter_records(directory: Path) -> Iterator[Record]:
-    """Every record of every sealed segment, in capture order."""
+def iter_segments(directory: Path) -> Iterator[tuple[SealedSegment, list[Record]]]:
+    """Sealed segments in capture order, one in memory at a time."""
     manifest = read_manifest(directory)
     for name in sorted(manifest):
-        yield from scan(load_segment(directory / name, manifest[name]))[0]
+        yield manifest[name], scan(load_segment(directory / name, manifest[name]))[0]
+
+
+def iter_records(directory: Path) -> Iterator[Record]:
+    """Every record of every sealed segment, in capture order."""
+    for _, records in iter_segments(directory):
+        yield from records
 
 
 class SegmentWriter:
