@@ -62,6 +62,9 @@ class LadderBook:
             self._refine([price], error)
             return self._core.set_level(side == BID, price, size)
 
+    def size_at(self, side: str, price: int) -> int:
+        return self._core.size_at(side == BID, price)
+
     def _refine(self, prices: list[int], error: OffGrid) -> None:
         if self._on_regrid is None:
             raise error

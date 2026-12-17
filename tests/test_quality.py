@@ -218,6 +218,41 @@ def test_outcomes_that_stop_mirroring_are_noticed():
     assert alarms(report) == {"mirror_depth_mismatch", "hash_unchecked"}
 
 
+def trade(venue, side, price, size):
+    """A trade in the YES token, stamped like the book change that will follow it."""
+    return {
+        "event_type": "last_trade_price", "market": "0xabc", "asset_id": YES, "price": price,
+        "side": side, "size": size, "timestamp": str(venue.ms), "transaction_hash": "",
+        "fee_rate_bps": "0",
+    }  # fmt: skip
+
+
+@pytest.mark.parametrize(
+    "sizes, left, exact", [(["4"], 8, 1), (["2", "2"], 8, 1), (["12"], 0, 1), (["4"], 7, 0)]
+)
+def test_level_hit_by_trades_must_lose_the_traded_size(sizes, left, exact):
+    """Two equal fills are two fills: counting them once would not explain the level."""
+    venue = VenueModel()
+    first = venue.first_frame()
+    taken = venue.change(forced=[("SELL", 45, left)])  # 12 offered at 0.45 before
+    report = check(tape_of([first, *(trade(venue, "BUY", "0.45", s) for s in sizes), taken]))
+    counts = report["counts"]
+    assert counts["trade_levels_checked"] == 1
+    assert counts.get("trade_levels_exact", 0) == exact
+    assert counts.get("trade_level_differs", 0) == 1 - exact
+    if not exact:
+        assert report["trade_level_difference_micro"]["max"] == 1_000_000
+
+
+def test_trade_that_never_reaches_the_book_is_listed():
+    venue = VenueModel()
+    messages = [venue.first_frame(), trade(venue, "SELL", "0.4", "1")]
+    venue.ms += 10
+    report = check(tape_of([*messages, venue.change()]))
+    assert report["counts"]["trade_without_book_change"] == 1
+    assert "trade_levels_checked" not in report["counts"]
+
+
 def test_crossed_kalshi_book_is_noticed():
     tape = Tape()
     book = {"orderbook_fp": {"yes_dollars": [["0.6", "1"]], "no_dollars": [["0.5", "1"]]}}

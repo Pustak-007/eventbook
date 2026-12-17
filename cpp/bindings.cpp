@@ -55,6 +55,12 @@ PYBIND11_MODULE(_core, m) {
         .def(py::init<std::int64_t>(), py::arg("tick"))
         .def("replace", &Book::replace, py::arg("bids"), py::arg("asks"))
         .def("set_level", &Book::set_level, py::arg("bid"), py::arg("price"), py::arg("size"))
+        .def(
+            "size_at",
+            [](const Book& b, bool bid, std::int64_t price) {
+                return (bid ? b.bids() : b.asks()).size_at(price);
+            },
+            py::arg("bid"), py::arg("price"))
         .def("regrid", &Book::regrid, py::arg("tick"))
         .def("best_bid", &Book::best_bid)
         .def("best_ask", &Book::best_ask)

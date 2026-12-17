@@ -45,6 +45,12 @@ class Side {
         return existed;
     }
 
+    // Zero for a price with no level, which includes every price off the grid.
+    [[nodiscard]] std::int64_t size_at(std::int64_t price) const {
+        if (price <= 0 || price >= kMicro || price % tick_ != 0) return 0;
+        return sizes_[static_cast<std::size_t>(price / tick_)];
+    }
+
     [[nodiscard]] bool empty() const { return used_.empty(); }
     [[nodiscard]] std::optional<std::int64_t> lowest() const { return price_of(used_.min()); }
     [[nodiscard]] std::optional<std::int64_t> highest() const { return price_of(used_.max()); }

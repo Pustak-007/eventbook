@@ -8,6 +8,8 @@ The rules:
 * Every message that touches an asset is then checked three ways: our best prices against the
   venue's, our whole book against the venue's hash, and the book against itself (not crossed, and
   the mirror image of the other outcome).
+* The venue announces trades just before the message that takes them off the book, with the same
+  time stamp. The level they hit must shrink by the traded size; differences are listed.
 * The venue can restart its numbering (a new ``epoch``) without sending new snapshots. Numbers
   cannot show whether anything was lost in between, so the book only survives if the hash of the
   same message confirms it.
@@ -19,13 +21,15 @@ from __future__ import annotations
 
 import json
 from collections import Counter, defaultdict
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
 from . import rawlog
 from .fastbook import LadderBook
 from .normalize import (
+    ASK,
+    BID,
     MICRO,
     Connected,
     Disconnected,
@@ -60,6 +64,9 @@ class Asset:
     down_since_ns: int | None = None
     switched: bool = False  # the epoch changed and no hash has confirmed the book since
     needs_hash: bool = False
+    trades: list[Trade] = field(default_factory=list)  # announced, book change not seen yet
+    # (side, price) -> [size before the message, total traded], while such a message is applied
+    hit: dict[tuple[str, int], list[int]] = field(default_factory=dict)
 
 
 class Checker:
@@ -85,6 +92,7 @@ class Checker:
         self.had_snapshot: set[str] = set()
         self.lag_ms: Counter[int] = Counter()
         self.down_ms: list[float] = []
+        self.trade_difference: Counter[int] = Counter()  # millionths of a share
         self.epochs: dict[str, dict[str, Any]] = {}
         self.runs: list[dict[str, Any]] = []
         self._trades: set[tuple[object, ...]] = set()
@@ -234,6 +242,8 @@ class Checker:
             return
         if not self._in_sequence(asset, event):
             return
+        if asset.trades:
+            self._trades_reach_book(asset, event.venue_ms)
         existed = asset.book.set_level(event.side, event.price, event.size)
         if event.size == 0 and not existed:
             self._anomaly("removed_unknown_level", asset=event.asset, price=event.price)
@@ -245,6 +255,8 @@ class Checker:
             self.counts["mid_message_best_differs"] += event.has_best and ours != theirs
             return
         self.counts["book_states"] += 1
+        if asset.hit:
+            self._check_trades(asset, event.asset)
         if event.has_best:
             self.counts["best_checked"] += 1
             if ours != theirs:
@@ -327,6 +339,8 @@ class Checker:
     def _invalidate(self, asset: Asset, why: str, *, since: int | None = None) -> None:
         if asset.valid:
             asset.valid, asset.why_invalid = False, why
+            asset.trades.clear()
+            asset.hit.clear()
             asset.down_since_ns = since if since is not None else self._now_ns
 
     # -- cross-checks -------------------------------------------------------------------------
@@ -369,12 +383,40 @@ class Checker:
 
     def _trade(self, event: Trade) -> None:
         self.counts["trades"] += 1
-        self.assets[event.asset].last_trade = event.price_text
+        asset = self.assets[event.asset]
+        asset.last_trade = event.price_text
+        if asset.valid:
+            asset.trades.append(event)
         key = (event.asset, event.side, event.price, event.size, event.venue_ms, event.transaction)
         if key in self._trades:
             # Two equal fills in the same millisecond look exactly like one message sent twice.
             self._anomaly("identical_trades", asset=event.asset, transaction=event.transaction)
         self._trades.add(key)
+
+    def _trades_reach_book(self, asset: Asset, venue_ms: int) -> None:
+        """Called before the first change of a message: remember what the levels held until now."""
+        for trade in asset.trades:
+            if trade.venue_ms != venue_ms:
+                self._anomaly("trade_without_book_change", asset=trade.asset, price=trade.price)
+                continue
+            side = ASK if trade.side == BID else BID  # a buyer takes offers
+            before = asset.book.size_at(side, trade.price)
+            asset.hit.setdefault((side, trade.price), [before, 0])[1] += trade.size
+        asset.trades.clear()
+
+    def _check_trades(self, asset: Asset, name: str) -> None:
+        for (side, price), (before, traded) in asset.hit.items():
+            self.counts["trade_levels_checked"] += 1
+            removed = before - asset.book.size_at(side, price)
+            if removed == traded:
+                self.counts["trade_levels_exact"] += 1
+            else:
+                self.trade_difference[abs(removed - traded)] += 1
+                self._anomaly(
+                    "trade_level_differs", asset=name, side=side, price=price,
+                    traded=traded, removed=removed, before=before,
+                )  # fmt: skip
+        asset.hit.clear()
 
     def _listing(self, event: MarketInfo) -> None:
         self.counts[f"{event.venue}_listings"] += 1
@@ -433,6 +475,7 @@ class Checker:
             "epoch_switches": self.epochs,
             "runs": self.runs,
             "lag_ms": _quantiles(self.lag_ms),
+            "trade_level_difference_micro": _quantiles(self.trade_difference),
             "book_down_ms": _quantiles(Counter(round(x) for x in self.down_ms)),
             "invalid_at_end": dict(invalid_now),
             "examples": dict(sorted(self.examples.items())),

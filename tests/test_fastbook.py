@@ -1,4 +1,4 @@
-"""The C++ book against the reference book, operation by operation, and the same for its checksum."""
+"""The C++ book against the reference book, step by step, and the same for its checksum."""
 
 import hashlib
 import json
@@ -47,6 +47,9 @@ def same(fast, slow):
     assert fast.is_empty() == slow.is_empty()
     assert (fast.bids, fast.asks) == (slow.bids, slow.asks)
     assert list(fast.bids) == sorted(slow.bids)
+    for price in (1, 10_000, *slow.bids, *slow.asks):  # price 1 is off most grids: size 0
+        for side in (BID, ASK):
+            assert fast.size_at(side, price) == slow.size_at(side, price)
 
 
 @settings(max_examples=300, deadline=None)

@@ -33,6 +33,9 @@ class ReferenceBook:
             levels[price] = size
         return existed
 
+    def size_at(self, side: str, price: int) -> int:
+        return (self.bids if side == BID else self.asks).get(price, 0)
+
     def best_bid(self) -> int | None:
         return max(self.bids, default=None)
 
