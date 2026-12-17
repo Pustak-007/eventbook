@@ -1,0 +1,37 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "eventbook"
+version = "0.1.0"
+description = "Crash-safe capture, validation and replay of prediction-market order books"
+requires-python = ">=3.12"
+authors = [{ name = "Pustak Poudel" }]
+dependencies = ["httpx>=0.28", "websockets>=15", "zstandard>=0.23"]
+
+[project.optional-dependencies]
+dev = ["hypothesis>=6", "mypy>=1.10", "pytest>=8", "ruff>=0.9"]
+
+[project.scripts]
+eventbook = "eventbook.cli:main"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/eventbook"]
+
+[tool.pytest.ini_options]
+pythonpath = ["src"]
+testpaths = ["tests"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP", "SIM", "RUF"]
+
+[tool.mypy]
+python_version = "3.12"
+packages = ["eventbook"]
+mypy_path = "src"
+disallow_untyped_defs = true
