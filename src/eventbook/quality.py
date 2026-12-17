@@ -91,6 +91,7 @@ class Checker:
         self.connections: dict[int, tuple[str, ...]] = {}
         self.subscribed: set[str] = set()
         self.had_snapshot: set[str] = set()
+        self.blank_hash: set[str] = set()
         self.lag_ms: Counter[int] = Counter()
         self.down_ms: list[float] = []
         self.trade_difference: Counter[int] = Counter()  # millionths of a share
@@ -232,6 +233,9 @@ class Checker:
         asset.needs_hash = asset.switched = False
         if asset.book.is_crossed():
             self._anomaly("crossed", asset=event.asset)
+        if event.venue_hash is not None:
+            # Counted apart: this compares the venue with itself, not with a book rebuilt by us.
+            self.counts["hash_checked_on_snapshots"] += 1
         self._check_hash(asset, event.market, event.asset, event.venue_ms or 0, event.venue_hash)
 
     def _change(self, event: LevelChange) -> None:
@@ -311,6 +315,7 @@ class Checker:
         if venue_hash is None and asset.book.is_empty():
             # The venue's message said both sides are empty, and ours are: nothing is left to check.
             self.counts["hash_absent_both_sides_empty"] += 1
+            self.blank_hash.add(name)
             asset.needs_hash = asset.switched = False
             return
         if venue_hash is None or parameters is None:
@@ -482,6 +487,7 @@ class Checker:
             "quarantined": dict(self.quarantined.most_common()),
             "subscribed_assets": len(self.subscribed),
             "subscribed_without_snapshot": len(self.subscribed - self.had_snapshot),
+            "assets_with_blank_hash": len(self.blank_hash),
             "epoch_switches": self.epochs,
             "runs": self.runs,
             "lag_ms": _quantiles(self.lag_ms),
@@ -511,4 +517,7 @@ def check_directory(directory: Path, engine: str = "fast") -> dict[str, Any]:
     checker = Checker(engine)
     for entry, records in rawlog.iter_segments(directory):
         checker.segment(entry, records)
-    return checker.report() | {"unlisted_segments": rawlog.unlisted_segments(directory)}
+    return checker.report() | {
+        "unlisted_segments": rawlog.unlisted_segments(directory),
+        "files_set_aside": rawlog.set_aside(directory),
+    }
