@@ -7,6 +7,7 @@ import subprocess
 import sys
 import textwrap
 import time
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import pytest
@@ -99,6 +100,76 @@ def test_recover_is_idempotent_and_survives_crash_between_seal_and_unlink(tmp_pa
     (tmp_path / "1-000000.seg.open").write_bytes(blob)
     rawlog.recover(tmp_path)
     assert [r.payload for r in rawlog.iter_records(tmp_path)] == [b"one", b"two"]
+
+
+def test_recovery_keeps_the_bytes_it_cannot_read(tmp_path):
+    """One bad bit in the middle: the records behind it are good, and must not be deleted."""
+    blob, ends = build([b"x" * 50] * 100)
+    damaged = bytearray(blob)
+    damaged[ends[7] + 40] ^= 1
+    (tmp_path / "1-000000.seg.open").write_bytes(damaged)
+    (entry,) = rawlog.recover(tmp_path)
+    assert (entry.records, entry.torn_bytes) == (7, len(blob) - ends[7])
+    assert (tmp_path / "1-000000.seg.torn").read_bytes() == damaged
+    (tmp_path / "2-000000.seg.open").write_bytes(bytes(32) + blob[32:])
+    (tmp_path / "3-000000.seg.open").write_bytes(blob[:20])  # died before any record
+    assert rawlog.recover(tmp_path) == []
+    assert rawlog.set_aside(tmp_path) == ["1-000000.seg.torn", "2-000000.seg.corrupt"]
+    assert not list(tmp_path.glob("*.open"))
+
+
+# Seals in the background like the recorder, and dies at the N-th call that changes the disk.
+STEPS = """
+import os, signal, sys
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+from eventbook import rawlog
+from eventbook.rawlog import Kind, SegmentWriter, Source
+n, step = int(sys.argv[2]), 0
+
+def wrap(owner, name):
+    real = getattr(owner, name)
+    def wrapped(*args, **kwargs):
+        global step
+        step += 1
+        if step == n:
+            os.kill(os.getpid(), signal.SIGKILL)
+        return real(*args, **kwargs)
+    setattr(owner, name, wrapped)
+
+for owner, name in ((rawlog, "flush"), (os, "replace"), (Path, "unlink"), (rawlog, "_append_line")):
+    wrap(owner, name)
+with ThreadPoolExecutor(max_workers=1) as pool:
+    w = SegmentWriter(Path(sys.argv[1]), 1, max_bytes=700, sync_interval_s=0, submit=pool.submit)
+    for i in range(30):
+        w.append(Kind.FRAME, Source.POLYMARKET_WS, str(i).encode().ljust(64))
+        print(i, flush=True)
+    w.close()
+"""
+
+
+def test_kill_at_every_step_of_background_sealing_loses_nothing(tmp_path):
+    def run(n):
+        done = subprocess.run(
+            [sys.executable, "-c", STEPS, str(tmp_path / str(n)), str(n)], stdout=subprocess.PIPE
+        )
+        return done.returncode, len(done.stdout.splitlines())
+
+    n, finished = 1, False
+    with ThreadPoolExecutor(os.cpu_count()) as pool:
+        while not finished:
+            batch = range(n, n + 16)
+            n += 16
+            for k, (code, acknowledged) in zip(batch, pool.map(run, batch), strict=True):
+                assert code in (0, -signal.SIGKILL)
+                finished |= code == 0
+                directory = tmp_path / str(k)
+                rawlog.recover(directory)
+                got = [int(r.payload) for r in rawlog.iter_records(directory)]
+                assert got == list(range(len(got))), k
+                assert len(got) >= acknowledged, k
+                assert rawlog.unlisted_segments(directory) == rawlog.set_aside(directory) == []
+    assert n > 60
 
 
 CHILD = """

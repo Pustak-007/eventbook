@@ -24,8 +24,10 @@ Record, 32-byte header followed by the payload::
     I   number      0-based record number within the segment
 
 Life cycle: ``NAME.seg.open`` -> (sealed) ``NAME.seg.zst``, with one line in ``manifest.jsonl``.
-A crash leaves a ``.seg.open`` file whose tail may be torn; :func:`recover` keeps the longest valid
-prefix and seals it. Nothing is ever repaired by guessing.
+A crash leaves a ``.seg.open`` file whose tail may be torn; :func:`recover` seals the longest valid
+prefix. Nothing is ever repaired by guessing, and nothing is thrown away: if any bytes were cut, the
+original stays beside the sealed file as ``NAME.seg.torn``, and a file whose header cannot be read
+becomes ``NAME.seg.corrupt``. :func:`set_aside` lists both.
 """
 
 from __future__ import annotations
@@ -203,6 +205,10 @@ def seal(open_path: Path, *, recovered: bool = False) -> SealedSegment:
     The order matters. The compressed file is written under a temporary name, synced, renamed, then
     listed, and only then is the original removed, so a crash at any point leaves either the open
     file or a complete sealed one. If both exist, :func:`recover` redoes the sealing.
+
+    An original that does not end with its last valid record is renamed, not removed. A process that
+    dies leaves at most half a record there, but a power cut or a bad block can damage the middle of
+    a file, and then good records may follow the place where reading has to stop.
     """
     raw = open_path.read_bytes()
     _, run_id, index = decode_segment_header(raw)
@@ -234,7 +240,10 @@ def seal(open_path: Path, *, recovered: bool = False) -> SealedSegment:
     _append_line(
         final.parent / "manifest.jsonl", json.dumps(asdict(entry), sort_keys=True).encode()
     )
-    open_path.unlink()
+    if torn:
+        os.replace(open_path, open_path.with_name(open_path.name.removesuffix(".open") + ".torn"))
+    else:
+        open_path.unlink()
     _fsync_dir(final.parent)
     return entry
 
@@ -251,9 +260,16 @@ def recover(directory: Path) -> list[SealedSegment]:
         try:
             sealed.append(seal(path, recovered=True))
         except CorruptSegment:
-            # Died while writing the 32-byte header: no record can exist. Keep it for inspection.
-            path.rename(path.with_name(path.name + ".corrupt"))
+            if path.stat().st_size <= SEGMENT_HEADER_SIZE:
+                path.unlink()  # died while writing the header, so there never was a record
+            else:
+                path.rename(path.with_name(path.name.removesuffix(".open") + ".corrupt"))
     return sealed
+
+
+def set_aside(directory: Path) -> list[str]:
+    """Files that hold bytes no reader sees: cut tails and segments with an unreadable header."""
+    return sorted(p.name for kind in ("torn", "corrupt") for p in directory.glob(f"*.seg.{kind}"))
 
 
 def read_manifest(directory: Path) -> dict[str, SealedSegment]:
@@ -341,6 +357,9 @@ class SegmentWriter:
         self._path = self.directory / f"{created:020d}-{self._index:06d}.seg.open"
         self._file = open(self._path, "xb", buffering=0)  # noqa: SIM115 (held until rotation)
         self._file.write(encode_segment_header(created, self.run_id, self._index))
+        # Flushing the file later does not save its name. Without this a power cut could take the
+        # whole segment, not just the last second.
+        _fsync_dir(self.directory)
         self._size = SEGMENT_HEADER_SIZE
         self._number = 0
         self._opened = self._synced = time.monotonic()
