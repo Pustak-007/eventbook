@@ -24,8 +24,13 @@ HERE = Path(__file__).parent
 ROOT = HERE.parent
 INK, MUTED, GRID = "#191919", "#666666", "#e3e3e3"
 BLUE, ORANGE, AQUA, YELLOW = "#257de0", "#f47230", "#00b894", "#f2a600"
-CHECKS = {"sequence": BLUE, "best price": ORANGE, "hash": AQUA}
-NAMES = {"sequence": "sequence numbers", "best price": "best bid and ask", "hash": "book hash"}
+CHECKS = {"sequence": BLUE, "best price": ORANGE, "mirror": YELLOW, "hash": AQUA}
+NAMES = {
+    "sequence": "sequence numbers",
+    "best price": "best bid and ask",
+    "mirror": "YES against NO",
+    "hash": "book hash",
+}
 
 macros: dict[str, str] = {}
 
@@ -137,6 +142,13 @@ def quality(q: dict[str, Any]) -> None:
         require(c.get(name, 0) == 0, f"no {name}")
 
 
+def ever(fault: dict[str, Any], check: str) -> list[float]:
+    """Share of wrong books that a check ever notices, and its interval."""
+    if check == "mirror":
+        return fault["yes_against_no"]["share"]
+    return fault["noticed"][check]["ever"]["share"]
+
+
 def detection(d: dict[str, Any]) -> None:
     put("sitesPerFault", next(iter(d["faults"].values()))["sites"])
     put("eligible", d["eligible"]["lost message"])
@@ -148,15 +160,27 @@ def detection(d: dict[str, Any]) -> None:
         put(f"wrong{key}", f["wrong_books"])
         outcomes = f["outcomes"]
         put(f"harmless{key}", outcomes.get("harmless", 0))
+        put(f"unchecked{key}", outcomes.get("no later message", 0))
         row = [fault, macro_int(f["wrong_books"])]
         for check in CHECKS:
-            share, low, high = f["noticed"][check]["ever"]["share"]
+            share, low, high = ever(f, check)
             text = percent(share)
             if 0.001 < share < 0.999:
                 text += rf" {{\footnotesize [{100 * low:.1f}, {100 * high:.1f}]}}"
             row.append(text)
         rows.append(row)
+        mirror = f["yes_against_no"]
+        put(f"mirror{key}", percent(mirror["share"][0]))
+        if fault.startswith("lost"):
+            require(mirror["noticed"] == mirror["noticed_with_a_snapshot"],
+                    "YES against NO notices a loss only when a snapshot repairs one book")  # fmt: skip
+        else:
+            require(mirror["noticed_at_once"] == f["wrong_books"],
+                    "YES against NO notices every error in one book at once")  # fmt: skip
+        require(0 <= mirror["wrong_pairs"] - f["wrong_books"] <= 5, "nearly the same wrong books")
         best = f["noticed"]["best price"]
+        low, high = best["ever"]["share"][1:]
+        put(f"bestRange{key}", f"{100 * low:.1f}\\% to {100 * high:.1f}\\%")
         put(f"best{key}", percent(best["ever"]["share"][0]))
         put(f"bestFirst{key}", percent(best["1"]["share"][0]))
         put(f"bestEqual{key}", percent(best["ever"]["markets_equal"][0]))
@@ -294,7 +318,9 @@ That would be weak evidence if the checks could not see errors, so this project 
 purpose and counts what each check notices:
 
 - Comparing the **best bid and ask** ever notices {m["bestLostMessage"]} of the books that are wrong after one \
-lost message, and {m["bestWrongSize"]} of those with a wrong size.
+lost message (95% interval {m["bestRangeLostMessage"]}). It can never notice a wrong size.
+- Comparing the **YES book with the NO book** notices {m["mirrorLostMessage"]}: the venue sends both outcomes in one \
+message, so a loss damages both alike. It does notice every error made in one book only.
 - **Sequence numbers** notice nearly every lost message, but no error made by the consumer, and \
 nothing across a restart of the venue's numbering.
 - The venue's **hash of the whole book** notices all but {m["hashMissed"]} of {m["wrongTotal"]} wrong books, \
@@ -328,13 +354,15 @@ def save(figure: Any, name: str) -> None:
 
 
 def figure_detection(d: dict[str, Any]) -> None:
-    """Three panels, one per check: share of wrong books it ever notices."""
+    """One panel per check: share of wrong books it ever notices."""
     faults = list(d["faults"])
-    figure, axes = plt.subplots(1, 3, figsize=(7.0, 2.1), sharey=True, layout="constrained")
+    figure, axes = plt.subplots(
+        1, len(CHECKS), figsize=(7.0, 1.9), sharey=True, layout="constrained"
+    )
     figure.get_layout_engine().set(wspace=0.08)
     for axis, (check, color) in zip(axes, CHECKS.items(), strict=True):
         for row, fault in enumerate(faults):
-            share, low, high = d["faults"][fault]["noticed"][check]["ever"]["share"]
+            share, low, high = ever(d["faults"][fault], check)
             axis.barh(row, 100 * share, height=0.5, color=color)
             inside = share > 0.9
             if 0.001 < share < 0.999:

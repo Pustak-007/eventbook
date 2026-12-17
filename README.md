@@ -9,7 +9,8 @@ can that book be trusted, and what evidence would prove it?
 <!-- results: written by paper/make.py -->
 **Answer.** In 87 minutes of live data, all 1,959,828 rebuilt book states had the venue's best bid and ask, and all 1,963,468 with a venue hash matched it at full depth. That would be weak evidence if the checks could not see errors, so this project also damages books on purpose and counts what each check notices:
 
-- Comparing the **best bid and ask** ever notices 7.9% of the books that are wrong after one lost message, and 0% of those with a wrong size.
+- Comparing the **best bid and ask** ever notices 7.9% of the books that are wrong after one lost message (95% interval 4.2% to 12.1%). It can never notice a wrong size.
+- Comparing the **YES book with the NO book** notices 3.2%: the venue sends both outcomes in one message, so a loss damages both alike. It does notice every error made in one book only.
 - **Sequence numbers** notice nearly every lost message, but no error made by the consumer, and nothing across a restart of the venue's numbering.
 - The venue's **hash of the whole book** notices all but 2 of 11,334 wrong books, at the first message.
 

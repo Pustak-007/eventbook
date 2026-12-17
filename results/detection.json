@@ -339,7 +339,30 @@
      10000,
      0.07911908646003263
     ]
-   ]
+   ],
+   "yes_against_no": {
+    "outcomes": {
+     "harmless": 541,
+     "repaired": 2301,
+     "noticed": 78,
+     "time over": 78,
+     "no later message": 2
+    },
+    "wrong_pairs": 2457,
+    "noticed": 78,
+    "noticed_at_once": 5,
+    "noticed_with_a_snapshot": 78,
+    "share": [
+     0.031746031746031744,
+     0.021549547398875206,
+     0.04367720465890183
+    ],
+    "markets_equal": [
+     0.031514794768854486,
+     0.019291655637750017,
+     0.0454637273865656
+    ]
+   }
   },
   "lost minute": {
    "sites": 3000,
@@ -668,7 +691,30 @@
      10000,
      0.1873698820263706
     ]
-   ]
+   ],
+   "yes_against_no": {
+    "outcomes": {
+     "repaired": 1441,
+     "noticed": 438,
+     "harmless": 113,
+     "time over": 1003,
+     "no later message": 5
+    },
+    "wrong_pairs": 2882,
+    "noticed": 438,
+    "noticed_at_once": 0,
+    "noticed_with_a_snapshot": 438,
+    "share": [
+     0.15197779319916724,
+     0.08412219651271712,
+     0.24493582566849545
+    ],
+    "markets_equal": [
+     0.07705977982944064,
+     0.0554978365761365,
+     0.1005185097461542
+    ]
+   }
   },
   "ignored removal": {
    "sites": 3000,
@@ -995,7 +1041,26 @@
      10000,
      0.14
     ]
-   ]
+   ],
+   "yes_against_no": {
+    "outcomes": {
+     "noticed": 3000
+    },
+    "wrong_pairs": 3000,
+    "noticed": 3000,
+    "noticed_at_once": 3000,
+    "noticed_with_a_snapshot": 0,
+    "share": [
+     1.0,
+     1.0,
+     1.0
+    ],
+    "markets_equal": [
+     1.0,
+     1.0,
+     1.0
+    ]
+   }
   },
   "wrong size": {
    "sites": 3000,
@@ -1321,7 +1386,26 @@
      10000,
      0.0
     ]
-   ]
+   ],
+   "yes_against_no": {
+    "outcomes": {
+     "noticed": 3000
+    },
+    "wrong_pairs": 3000,
+    "noticed": 3000,
+    "noticed_at_once": 3000,
+    "noticed_with_a_snapshot": 0,
+    "share": [
+     1.0,
+     1.0,
+     1.0
+    ],
+    "markets_equal": [
+     1.0,
+     1.0,
+     1.0
+    ]
+   }
   }
  }
 }
