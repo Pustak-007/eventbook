@@ -98,6 +98,20 @@ def test_every_event_is_stored_once_and_exactly(raw, tmp_path):
         assert tuple((level["price"], level["size"]) for level in row["asks"]) == event.asks
 
 
+def test_a_segment_that_cannot_be_stored_does_not_stop_the_others(raw, tmp_path, monkeypatch):
+    real = store.tables
+
+    def tables(entry, records):
+        if entry.index == 0:
+            raise store.pa.ArrowInvalid("value does not fit")
+        return real(entry, records)
+
+    monkeypatch.setattr(store, "tables", tables)
+    report = store.build(raw, tmp_path / "s")
+    assert len(report.built) == len(report.failed) == 1
+    assert [m.index for m in store.read_manifests(tmp_path / "s").values()] == [1]
+
+
 def test_a_segment_over_midnight_goes_to_two_dates(tmp_path):
     day = 86_400 * 10**9
     write_capture(tmp_path / "raw", busy_tapes()[:1], start_ns=20_000 * day - 8 * 10**6)

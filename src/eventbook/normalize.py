@@ -11,6 +11,7 @@ from __future__ import annotations
 import json
 import re
 from collections import Counter
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -165,6 +166,39 @@ def to_price(text: str) -> int:
     return price
 
 
+def _text(value: Any) -> str:
+    """A string that can be stored. JSON can smuggle in halves of characters, which cannot."""
+    if not isinstance(value, str):
+        raise ValueError(f"expected text, got {value!r}")
+    if not value.isascii():
+        value.encode()
+    return value
+
+
+def _whole(value: Any) -> int:
+    """A non-negative 64-bit integer, given as a number."""
+    if type(value) is not int or not 0 <= value < 2**63:
+        raise ValueError(f"expected a 64-bit count, got {value!r}")
+    return value
+
+
+def _milliseconds(value: Any) -> int:
+    """The venue writes its time stamps as decimal text."""
+    return _whole(int(value) if isinstance(value, str) and len(value) < 20 else value)
+
+
+def _position(item: dict[str, Any]) -> tuple[str | None, int | None]:
+    """``epoch`` and ``seq``. One without the other would be a number that means nothing."""
+    epoch, seq = item.get("epoch"), item.get("seq")
+    if epoch is None and seq is None:
+        return None, None
+    return _text(epoch), _whole(seq)
+
+
+def _optional(value: Any) -> str | None:
+    return None if value is None else _text(value)
+
+
 def shape(value: Any) -> str:
     """Structure without content: ``{a:str,b:[{p:str}]}``. A list shows each distinct item shape."""
     if isinstance(value, dict):
@@ -248,19 +282,20 @@ def _levels(items: list[dict[str, str]]) -> tuple[Level, ...]:
 
 
 def _book(m: dict[str, Any]) -> list[Event]:
+    epoch, seq = _position(m)
     return [
         Snapshot(
             "polymarket",
-            m["market"],
-            m["asset_id"],
+            _text(m["market"]),
+            _text(m["asset_id"]),
             _levels(m["bids"]),
             _levels(m["asks"]),
-            int(m["timestamp"]),
-            m.get("epoch"),
-            m.get("seq"),
-            m.get("hash") or None,
-            m.get("tick_size"),
-            m.get("last_trade_price"),
+            _milliseconds(m["timestamp"]),
+            epoch,
+            seq,
+            _optional(m.get("hash")) or None,
+            _optional(m.get("tick_size")),
+            _optional(m.get("last_trade_price")),
         )
     ]
 
@@ -276,21 +311,21 @@ def _best(text: str | None, empty: int) -> int | None:
 def _price_change(m: dict[str, Any]) -> list[Event]:
     items = m["price_changes"]
     last = {item["asset_id"]: position for position, item in enumerate(items)}
+    market, venue_ms = _text(m["market"]), _milliseconds(m["timestamp"])
     return [
         LevelChange(
-            m["market"],
-            item["asset_id"],
+            market,
+            _text(item["asset_id"]),
             _SIDES[item["side"]],
             to_price(item["price"]),
             to_micro(item["size"]),
             _best(item.get("best_bid"), 0),
             _best(item.get("best_ask"), MICRO),
             "best_bid" in item and "best_ask" in item,
-            item.get("epoch"),
-            item.get("seq"),
-            int(m["timestamp"]),
+            *_position(item),
+            venue_ms,
             last[item["asset_id"]] == position,
-            item.get("hash") or None,
+            _optional(item.get("hash")) or None,
         )
         for position, item in enumerate(items)
     ]
@@ -299,13 +334,13 @@ def _price_change(m: dict[str, Any]) -> list[Event]:
 def _trade(m: dict[str, Any]) -> list[Event]:
     return [
         Trade(
-            m["market"],
-            m["asset_id"],
+            _text(m["market"]),
+            _text(m["asset_id"]),
             _SIDES[m["side"]],
             to_price(m["price"]),
             to_micro(m["size"]),
-            int(m["timestamp"]),
-            m.get("transaction_hash", ""),
+            _milliseconds(m["timestamp"]),
+            _text(m.get("transaction_hash", "")),
             m["price"],
         )
     ]
@@ -314,11 +349,11 @@ def _trade(m: dict[str, Any]) -> list[Event]:
 def _tick_size(m: dict[str, Any]) -> list[Event]:
     return [
         TickSize(
-            m["market"],
-            m["asset_id"],
+            _text(m["market"]),
+            _text(m["asset_id"]),
             to_micro(m["old_tick_size"]),
             to_micro(m["new_tick_size"]),
-            int(m["timestamp"]),
+            _milliseconds(m["timestamp"]),
         )
     ]
 
@@ -342,21 +377,38 @@ def _rest(record: Record, out: Normalized) -> None:
     if record.source == Source.KALSHI_REST and path.endswith("/orderbook"):
         out.events.append(_kalshi_book(path.split("/")[-2], decoded["orderbook_fp"]))
     elif record.source == Source.KALSHI_REST and path.endswith("/markets"):
-        for market in decoded["markets"]:
-            ticker = market["ticker"]
-            out.events.append(MarketInfo("kalshi", ticker, (ticker,), _canonical(market)))
+        _listings(_kalshi_market, decoded["markets"], out)
     elif record.source == Source.POLYMARKET_REST and path.endswith("/events"):
         for event in decoded:
-            for market in event.get("markets") or []:
-                assets = tuple(json.loads(market.get("clobTokenIds") or "[]"))
-                name = market.get("conditionId") or f"gamma:{market['id']}"
-                out.events.append(MarketInfo("polymarket", name, assets, _canonical(market)))
+            _listings(_polymarket_market, event.get("markets") or [], out)
+    elif record.source == Source.POLYMARKET_REST and path.endswith("/markets"):
+        _listings(_polymarket_market, decoded, out)
     else:
         out.events.append(Quarantined(f"unknown endpoint {path}"))
 
 
+def _listings(parse: Callable[[Any], MarketInfo], markets: list[Any], out: Normalized) -> None:
+    """One market that makes no sense must not take the rest of the page with it."""
+    for market in markets:
+        try:
+            out.events.append(parse(market))
+        except (ValueError, KeyError, TypeError, AttributeError) as error:
+            out.events.append(Quarantined(f"{type(error).__name__}: {error}"))
+
+
+def _kalshi_market(market: dict[str, Any]) -> MarketInfo:
+    ticker = _text(market["ticker"])
+    return MarketInfo("kalshi", ticker, (ticker,), _canonical(market))
+
+
+def _polymarket_market(market: dict[str, Any]) -> MarketInfo:
+    assets = tuple(_text(token) for token in json.loads(market.get("clobTokenIds") or "[]"))
+    name = _text(market.get("conditionId") or f"gamma:{market['id']}")
+    return MarketInfo("polymarket", name, assets, _canonical(market))
+
+
 def _canonical(value: Any) -> str:
-    return json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+    return _text(json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=False))
 
 
 def _kalshi_book(ticker: str, book: dict[str, Any]) -> Snapshot:

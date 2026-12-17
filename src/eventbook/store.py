@@ -252,6 +252,14 @@ def _sync_directory(path: Path) -> None:
         os.close(descriptor)
 
 
+def _make_directory(path: Path) -> None:
+    """``mkdir -p`` whose new names survive a power cut too."""
+    missing = [p for p in (path, *path.parents) if not p.exists()]
+    path.mkdir(parents=True, exist_ok=True)
+    for made in missing:
+        _sync_directory(made.parent)
+
+
 def _publish(temporary: Path, final: Path) -> None:
     """Make a finished file visible under its name, complete or not at all."""
     with open(temporary, "rb") as handle:
@@ -325,7 +333,7 @@ def build_segment(raw: Path, store: Path, entry: SealedSegment, code: str) -> Se
         stem = entry.name.removesuffix(".seg.zst")
         relative = f"{kind}/venue={venue}/date={date}/{stem}.{code}.parquet"
         final = store / relative
-        final.parent.mkdir(parents=True, exist_ok=True)
+        _make_directory(final.parent)
         temporary = final.with_name(final.name + ".tmp")
         pq.write_table(table, temporary, compression="zstd", compression_level=6)
         received = table["received_ns"].to_pylist()
@@ -352,7 +360,7 @@ def build_segment(raw: Path, store: Path, entry: SealedSegment, code: str) -> Se
         dict(sorted(schemas.items())),
     )
     path = _manifest_path(store, entry.name)
-    path.parent.mkdir(parents=True, exist_ok=True)
+    _make_directory(path.parent)
     temporary = path.with_name(path.name + ".tmp")
     temporary.write_bytes(manifest.encode())
     _publish(temporary, path)
@@ -390,7 +398,13 @@ def build(raw: Path, store: Path) -> BuildReport:
                 continue
             try:
                 done[name] = build_segment(raw, store, entry, code)
-            except (rawlog.CorruptSegment, FileNotFoundError, zstandard.ZstdError) as error:
+            except (
+                rawlog.CorruptSegment,
+                FileNotFoundError,
+                zstandard.ZstdError,
+                pa.ArrowException,  # a value that does not fit its column
+                OverflowError,
+            ) as error:
                 report.failed[name] = f"{type(error).__name__}: {error}"
                 continue
             report.built.append(name)
@@ -407,6 +421,11 @@ def verify(raw: Path, store: Path) -> list[str]:
     problems = [f"damaged store manifest: {name}" for name in damaged]
     problems += [
         f"sealed segment not in the raw manifest: {name}" for name in rawlog.unlisted_segments(raw)
+    ]
+    problems += [
+        f"segment with an unreadable header: {name}"
+        for name in rawlog.set_aside(raw)
+        if name.endswith(".corrupt")
     ]
     runs: dict[str, dict[int, list[str]]] = defaultdict(lambda: defaultdict(list))
     for name, entry in listed.items():

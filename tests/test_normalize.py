@@ -7,7 +7,14 @@ from hypothesis import strategies as st
 from venue_model import NO, YES, Tape, VenueModel
 
 from eventbook import normalize as nz
-from eventbook.normalize import LevelChange, Quarantined, Snapshot, normalize, to_micro
+from eventbook.normalize import (
+    LevelChange,
+    MarketInfo,
+    Quarantined,
+    Snapshot,
+    normalize,
+    to_micro,
+)
 from eventbook.rawlog import Kind, Record, Source
 
 
@@ -74,6 +81,13 @@ def test_empty_book_is_not_a_new_schema():
         VenueModel().book(YES, numbered=True) | {"bids": [{"price": "1.2", "size": "1"}]},
         VenueModel().book(YES, numbered=True) | {"bids": [{"price": "0.2", "size": "1"}] * 2},
         VenueModel().book(YES, numbered=True) | {"bids": [{"price": "0.2", "size": "0"}]},
+        VenueModel().book(YES, numbered=True) | {"seq": "7"},
+        VenueModel().book(YES, numbered=True) | {"seq": None},
+        VenueModel().book(YES, numbered=True) | {"seq": 2**63},
+        VenueModel().book(YES, numbered=True) | {"epoch": 5},
+        VenueModel().book(YES, numbered=True) | {"asset_id": "\ud800"},
+        VenueModel().book(YES, numbered=True) | {"timestamp": "9" * 25},
+        VenueModel().book(YES, numbered=True) | {"hash": 1},
     ],
 )
 def test_bad_message_is_quarantined_and_its_neighbours_survive(broken):
@@ -99,6 +113,17 @@ def test_kalshi_no_bids_become_yes_offers():
     assert event == Snapshot(
         "kalshi", "T-1", "T-1", ((10_000, 348_000_000),), ((40_000, 5_000_000),), None
     )
+
+
+def test_one_bad_market_does_not_hide_the_rest_of_the_listing():
+    tape = Tape()
+    good = {"conditionId": "0x1", "clobTokenIds": "[]"}
+    tape.rest("https://x/events", [{"markets": [good, {"clobTokenIds": "{"}, "text", good]}])
+    tape.rest("https://x/markets", [good, {}, good])  # the venue's answer about closed markets
+    for record in tape.records[-2:]:
+        kinds = [type(event) for event in normalize(record).events]
+        assert kinds.count(MarketInfo) == 2 and kinds[0] is kinds[-1] is MarketInfo
+        assert set(kinds) == {MarketInfo, Quarantined}
 
 
 def test_http_errors_are_quarantined():
