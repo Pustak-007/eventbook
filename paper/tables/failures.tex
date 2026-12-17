@@ -1,0 +1,19 @@
+Capture & Process killed at a random moment & Every record acknowledged before the kill is recovered \\
+ & Segment cut at any byte & Exactly the complete records are kept \\
+ & Any single bit of a segment flipped & Reading stops before the damage; no wrong record is returned \\
+ & Write error leaves half a record & The half is cut off, so later records stay readable \\
+ & Disk full or write error & Recorder stops with an error; not retried as a network fault \\
+ & Torn last line of the manifest & The next entry is still read \\
+ & Connection refused, dropped or silent & Reconnects with random back-off and marks the gap in the log \\
+ & Second recorder on the same folder & Refused, and nothing is touched \\
+Books & Message lost & Book invalid until the next snapshot; skipped updates counted \\
+ & Message lost just before a new epoch & Numbers look fine; found by the hash \\
+ & Message repeated or late & Counted, not applied \\
+ & One wrong size deep in the book & Found by the hash \\
+ & Malformed message & Quarantined and counted; its neighbours in the frame survive \\
+ & Venue adds or drops a field & Reported as an unknown schema \\
+ & Price finer than the grid & Never rounded: grid refined and reported \\
+Store & Build killed at each of its disk operations & Readers see whole old or whole new segments; a rerun ends in the same bytes \\
+ & Any bit of an output or manifest flipped & Noticed, and repaired by the next build \\
+ & Segment missing or listed twice & Named by the verify command; books across the hole refused \\
+ & Disk full during a build & Nothing committed; a retry completes \\
